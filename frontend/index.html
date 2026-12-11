@@ -77,6 +77,20 @@
     }
     .tbtn:active { background: #2563eb; border-color: #93c5fd; transform: scale(0.96); }
     .tactions { display: flex; flex-direction: column; gap: 6px; }
+    .asset-shelf {
+      position: fixed; bottom: 80px; left: 288px; right: 24px; z-index: 11;
+      background: rgba(10, 14, 22, 0.90); backdrop-filter: blur(16px);
+      padding: 8px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.12);
+      display: flex; align-items: center; gap: 8px; overflow-x: auto;
+    }
+    .asset-chip {
+      flex: 0 0 auto; background: #1e293b; border: 1px solid #334155; color: #f8fafc;
+      padding: 6px 10px; border-radius: 9px; font-size: 11px; font-weight: 600;
+      cursor: grab; display: flex; align-items: center; gap: 6px; user-select: none;
+    }
+    .asset-chip:active { cursor: grabbing; border-color: #38bdf8; background: #172554; }
+    .hud-side.collapsed { display: none; }
+    .asset-shelf.collapsed { display: none; }
   </style>
   <script type="importmap">
     {
@@ -108,6 +122,7 @@
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <span id="telemetry">Init WebGPU...</span>
+      <button id="btnFocusUi" onclick="toggleFocusUI()">Clean View</button>
       <button id="btnTouch">Touch Pad</button>
       <button id="btnDrawer" class="active">Masters Drawer</button>
       <button id="btnVcam">iPad VCam: OFF</button>
@@ -170,6 +185,15 @@
     <p id="chyronSub" style="font-size:12px;color:#cbd5e1">AUTONOMOUS MULTI-CAMERA BROADCAST • VERIFIED FOIA RECORD</p>
   </div>
 
+  <div id="assetShelf" class="asset-shelf">
+    <span style="font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#94a3b8;white-space:nowrap">Drag or Tap to Stage:</span>
+    <div id="assetChips" style="display:flex;gap:6px;align-items:center"></div>
+    <label class="asset-chip" style="border-style:dashed;border-color:#38bdf8;color:#7dd3fc">
+      + Drop/Pick .GLB
+      <input type="file" id="shelfGlbInput" accept=".glb,.gltf" style="display:none" />
+    </label>
+  </div>
+
   <aside id="playbackDrawer" class="playback-drawer">
     <div style="display:flex;justify-content:space-between;align-items:center">
       <strong style="font-size:13px">Live Masters Playback (5TB)</strong>
@@ -214,6 +238,7 @@
     import { SingularityWebGPU } from "./js/webgpu_compute.js";
     import { DeterministicReplayBridge, toFixed, toFloat } from "./js/deterministic_replay.js";
     import { loadSplatFile, createDemoSplatCloud } from "./js/splat_loader.js";
+    import { buildArticulatedCharacter, BUILTIN_ASSET_LIBRARY, buildLibraryProp } from "./js/character_library.js";
 
     const API = `http://${window.location.hostname || "127.0.0.1"}:8000`;
     const WS_URL = `ws://${window.location.hostname || "127.0.0.1"}:8000/ws/codirector`;
@@ -317,14 +342,9 @@
     terrain.receiveShadow = true;
     scene.add(terrain);
 
-    const hero = new THREE.Group();
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 1.0, 8, 16), new THREE.MeshPhysicalMaterial({ color: 0x10b981, roughness: 0.25, sheen: 0.8 }));
-    torso.position.y = 0.9;
-    torso.castShadow = true;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 20, 20), new THREE.MeshPhysicalMaterial({ color: 0xfde68a, roughness: 0.35 }));
-    head.position.y = 1.75;
-    hero.add(torso, head);
+    const hero = buildArticulatedCharacter("host_karma");
     scene.add(hero);
+    const stagedActors = [hero];
 
     const CROWD_COUNT = 25000;
     const crowdMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.18, 0.7, 5), new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.4 }), CROWD_COUNT);
@@ -611,6 +631,107 @@
     addEventListener("keyup", (e) => (keys[e.code] = 0));
 
     // =========================================================================
+    // REAL CHARACTER RIGS + DRAG-AND-DROP ASSET LIBRARY & CLEAN VIEW TOGGLE
+    // =========================================================================
+    let cleanUi = false;
+    window.toggleFocusUI = () => {
+      cleanUi = !cleanUi;
+      document.querySelector(".hud-side").classList.toggle("collapsed", cleanUi);
+      document.getElementById("assetShelf").classList.toggle("collapsed", cleanUi);
+      document.getElementById("btnFocusUi").textContent = cleanUi ? "Show Studio" : "Clean View";
+    };
+
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+    function spawnLibraryItemAt(item, worldPos = null) {
+      const dropX = worldPos ? worldPos.x : (Math.random() - 0.5) * 6;
+      const dropZ = worldPos ? worldPos.z : (Math.random() - 0.5) * 6;
+
+      if (item.kind === "character") {
+        const rig = buildArticulatedCharacter(item.archetype);
+        rig.position.set(dropX, 0, dropZ);
+        scene.add(rig);
+        stagedActors.push(rig);
+        gizmo.visible = true;
+        gizmo.attach(rig);
+        document.getElementById("busLog").textContent = `Staged ${item.name} at (${dropX.toFixed(1)}, ${dropZ.toFixed(1)})`;
+      } else if (item.kind === "prop") {
+        const prop = buildLibraryProp(item.preset);
+        prop.position.set(dropX, 0, dropZ);
+        scene.add(prop);
+        gizmo.visible = true;
+        gizmo.attach(prop);
+        document.getElementById("busLog").textContent = `Staged ${item.name} — drag gizmo to position.`;
+      } else if (item.kind === "splat_demo") {
+        window.spawnDemoSplat();
+      }
+    }
+
+    const chipsContainer = document.getElementById("assetChips");
+    BUILTIN_ASSET_LIBRARY.forEach((item) => {
+      const chip = document.createElement("div");
+      chip.className = "asset-chip";
+      chip.draggable = true;
+      chip.textContent = item.name;
+      chip.onclick = () => spawnLibraryItemAt(item);
+      chip.addEventListener("dragstart", (e) => {
+        e.dataTransfer.setData("application/json", JSON.stringify(item));
+      });
+      chipsContainer.appendChild(chip);
+    });
+
+    const viewportEl = document.getElementById("viewport");
+    viewportEl.addEventListener("dragover", (e) => e.preventDefault());
+    viewportEl.addEventListener("drop", (e) => {
+      e.preventDefault();
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hitPt = new THREE.Vector3();
+      raycaster.ray.intersectPlane(groundPlane, hitPt);
+
+      const raw = e.dataTransfer.getData("application/json");
+      if (raw) {
+        try {
+          spawnLibraryItemAt(JSON.parse(raw), hitPt);
+          return;
+        } catch {}
+      }
+
+      const file = e.dataTransfer.files && e.dataTransfer.files[0];
+      if (!file) return;
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith(".splat") || lower.endsWith(".ply")) {
+        loadSplatFile(file).then(({ cloud, count }) => {
+          if (hitPt) cloud.position.set(hitPt.x, 0, hitPt.z);
+          attachSplat(cloud, count, file.name);
+        });
+      } else if (lower.endsWith(".glb") || lower.endsWith(".gltf")) {
+        loader.load(URL.createObjectURL(file), (g) => {
+          if (hitPt) g.scene.position.set(hitPt.x, 0, hitPt.z);
+          scene.add(g.scene);
+          gizmo.visible = true;
+          gizmo.attach(g.scene);
+          document.getElementById("busLog").textContent = `Dropped 3D mesh: ${file.name}`;
+        });
+      }
+    });
+
+    document.getElementById("shelfGlbInput").addEventListener("change", (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      loader.load(URL.createObjectURL(f), (g) => {
+        scene.add(g.scene);
+        gizmo.visible = true;
+        gizmo.attach(g.scene);
+        document.getElementById("busLog").textContent = `Loaded 3D mesh: ${f.name}`;
+      });
+    });
+
+    // =========================================================================
     // 3D GAUSSIAN SPLATTING (.splat / .ply) LOADER & DEMO CLOUD
     // =========================================================================
     let activeSplat = null;
@@ -747,7 +868,14 @@
         document.getElementById("frameCounter").textContent = `Frame: ${sim.tick} / ${sim.tick}`;
       }
 
-      hero.position.set(toFloat(sim.state.px), toFloat(sim.state.py), toFloat(sim.state.pz));
+      hero.position.set(toFloat(sim.state.px), toFloat(sim.state.py) - 1.0, toFloat(sim.state.pz));
+      const speedSq = toFloat(sim.state.vx) ** 2 + toFloat(sim.state.vz) ** 2;
+      const moving = speedSq > 0.00001;
+      stagedActors.forEach((act, idx) => {
+        if (act.userData && typeof act.userData.animate === "function") {
+          act.userData.animate(sim.tick * 0.16 + idx * 1.1, idx === 0 ? moving : true);
+        }
+      });
 
       if (gpuSim.ready) {
         gpuSim.stepFrame({
