@@ -1,0 +1,14 @@
+# Python virtual environment & caches
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 5TB Cloud Drive mount (NEVER commit mounted cloud storage)
+cloud_drive_5tb/
+
+# macOS & local artifacts
+.DS_Store
+*.log
+*.mp4
+*.png

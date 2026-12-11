@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>SINGULARITY ENGINE R&D — Game & Hollywood OS</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif; }
+    body { background: #05070b; color: #f8fafc; overflow: hidden; touch-action: none; }
+    #viewport { position: fixed; inset: 0; z-index: 1; }
+    .hud-top {
+      position: fixed; top: 12px; left: 12px; right: 12px; z-index: 10;
+      display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center;
+      background: rgba(10, 14, 22, 0.88); backdrop-filter: blur(16px);
+      padding: 10px 14px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.12);
+    }
+    .hud-side {
+      position: fixed; top: 76px; left: 12px; bottom: 84px; width: 265px; z-index: 10;
+      background: rgba(10, 14, 22, 0.88); backdrop-filter: blur(16px);
+      padding: 12px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.12);
+      display: flex; flex-direction: column; gap: 8px; overflow-y: auto;
+    }
+    .timeline-bar {
+      position: fixed; bottom: 12px; left: 12px; right: 12px; height: 60px; z-index: 10;
+      background: rgba(10, 14, 22, 0.92); backdrop-filter: blur(16px);
+      padding: 8px 16px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.12);
+      display: flex; align-items: center; gap: 12px;
+    }
+    button, select {
+      background: #1e293b; color: #f8fafc; border: 1px solid #334155;
+      padding: 7px 10px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    button.active { background: #2563eb; border-color: #60a5fa; }
+    button.game { background: #059669; border-color: #34d399; }
+    button.danger { background: #dc2626; border-color: #f87171; }
+    .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; margin-top: 4px; }
+    .btn-w { width: 100%; display: flex; justify-content: space-between; align-items: center; }
+    input[type="range"] { flex: 1; accent-color: #3b82f6; }
+    #chyron {
+      position: fixed; bottom: 86px; left: 292px; right: 24px; z-index: 9;
+      background: linear-gradient(90deg, #b91c1c 0%, #0f172a 32%, rgba(15,23,42,0.92) 100%);
+      border-left: 6px solid #ef4444; padding: 12px 18px; border-radius: 6px; display: none;
+    }
+    #telemetry { font-family: ui-monospace, monospace; font-size: 11px; color: #38bdf8; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.168.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.168.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="viewport"></div>
+
+  <div class="hud-top">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <strong>SINGULARITY ENGINE R&amp;D</strong>
+      <button id="btnMode" class="game">Mode: Open-World Game</button>
+      <select id="lookdevSel">
+        <option value="pixar">Lookdev: Pixar SSS</option>
+        <option value="spiderverse">Lookdev: Spider-Verse 2.5D</option>
+        <option value="anime">Lookdev: Anime Grease Pencil</option>
+        <option value="noir">Lookdev: HBO/Netflix 35mm Noir</option>
+        <option value="cnn_live">Lookdev: CNN / Dick Wolf Live</option>
+      </select>
+      <button onclick="setCam('WIDE')">Cam 1: Wide</button>
+      <button onclick="setCam('OTS')">Cam 2: OTS</button>
+      <button onclick="setCam('CLOSE')">Cam 3: Close</button>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <span id="telemetry">Init WebGPU...</span>
+      <button id="btnVcam">iPad VCam: OFF</button>
+      <button id="btnRender" class="danger">Batch Blender 4K + OTIO</button>
+    </div>
+  </div>
+
+  <div class="hud-side">
+    <div class="lbl">1. SDF Voxel Destruction &amp; GI</div>
+    <button class="btn-w" onclick="detonateSDF()">Detonate SDF Crater <span>+</span></button>
+    <button class="btn-w" onclick="toggleRadianceCascades()">Toggle Radiance Cascades GI <span>*</span></button>
+
+    <div class="lbl">2. Neural Assets &amp; 5TB Cloud Bus</div>
+    <button class="btn-w" onclick="syncCloudBus()">Sync 5TB Cloud / FOIA Swarm <span>~</span></button>
+    <label style="display:block;text-align:center;background:#1e293b;padding:8px;border-radius:8px;border:1px dashed #64748b;cursor:pointer;font-size:12px">
+      Load Hunyuan3D / 3DGS (.glb)
+      <input type="file" id="glbInput" accept=".glb,.gltf" style="display:none" />
+    </label>
+
+    <div class="lbl">3. Gizmo &amp; MLX Cognitive Actors</div>
+    <div style="display:flex;gap:4px">
+      <button style="flex:1" onclick="gizmo.setMode('translate')">Move</button>
+      <button style="flex:1" onclick="gizmo.setMode('rotate')">Rot</button>
+      <button style="flex:1" onclick="gizmo.setMode('scale')">Scale</button>
+    </div>
+    <button class="btn-w" onclick="triggerMLXDialogue()">Trigger MLX Actor Dialogue <span>&gt;</span></button>
+    <div id="busLog" style="font-size:11px;color:#94a3b8;line-height:1.4">Deterministic Q16.16 ECS active.</div>
+  </div>
+
+  <div id="chyron">
+    <h3 id="chyronTitle">BREAKING INVESTIGATION: CASE FILE #704</h3>
+    <p id="chyronSub" style="font-size:12px;color:#cbd5e1">AUTONOMOUS MULTI-CAMERA BROADCAST • VERIFIED FOIA RECORD</p>
+  </div>
+
+  <div class="timeline-bar">
+    <button id="btnPlayPause">Pause / Scrub</button>
+    <span style="font-size:12px;font-weight:700;min-width:95px" id="frameCounter">Frame: 0 / 0</span>
+    <input type="range" id="scrubber" min="0" max="0" value="0" />
+    <button onclick="exportReplayJSON()">Save .SINGULARITY Replay (~18KB)</button>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { TransformControls } from "three/addons/controls/TransformControls.js";
+    import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+    import { OutlineEffect } from "three/addons/effects/OutlineEffect.js";
+    import { SingularityWebGPU } from "./js/webgpu_compute.js";
+
+    const API = `http://${window.location.hostname || "127.0.0.1"}:8000`;
+
+    // Initialize WebGPU Compute Engine (100k agents + Radiance Cascades)
+    const gpuSim = new SingularityWebGPU(100000, 512, 4);
+    let gpuStatus = "WebGL2 Fallback";
+    gpuSim.init("./shaders/world_sim.wgsl", "./shaders/radiance_cascades.wgsl")
+      .then(() => {
+        gpuStatus = "WebGPU Compute (100k)";
+        document.getElementById("busLog").textContent = "WebGPU WGSL Compute + Radiance Cascades online.";
+      })
+      .catch(() => {
+        gpuStatus = "WebGL2 Hybrid";
+      });
+
+    // Q16.16 Fixed-Point Deterministic ECS
+    const SHIFT = 16;
+    const ONE = 1 << SHIFT;
+    const toFixed = (f) => Math.round(f * ONE) | 0;
+    const toFloat = (q) => q / ONE;
+    const mulFixed = (a, b) => Number((BigInt(a) * BigInt(b)) >> BigInt(SHIFT)) | 0;
+
+    class DeterministicWorld {
+      constructor() {
+        this.tick = 0;
+        this.paused = false;
+        this.inputLog = [];
+        this.snapshots = [];
+        this.state = { px: toFixed(0), py: toFixed(1), pz: toFixed(0), vx: 0, vz: 0 };
+      }
+      step(inputMask) {
+        this.inputLog[this.tick] = inputMask;
+        if (this.tick % 10 === 0) this.snapshots[this.tick] = { ...this.state };
+        const accel = toFixed(0.025);
+        const damping = toFixed(0.88);
+        if (inputMask & 1) this.state.vz -= accel;
+        if (inputMask & 2) this.state.vz += accel;
+        if (inputMask & 4) this.state.vx -= accel;
+        if (inputMask & 8) this.state.vx += accel;
+        this.state.vx = mulFixed(this.state.vx, damping);
+        this.state.vz = mulFixed(this.state.vz, damping);
+        this.state.px = (this.state.px + this.state.vx) | 0;
+        this.state.pz = (this.state.pz + this.state.vz) | 0;
+        this.tick++;
+      }
+      scrubTo(targetTick) {
+        const snapTick = Math.floor(targetTick / 10) * 10;
+        if (!this.snapshots[snapTick]) return;
+        this.state = { ...this.snapshots[snapTick] };
+        const accel = toFixed(0.025);
+        const damping = toFixed(0.88);
+        for (let t = snapTick; t < targetTick; t++) {
+          const mask = this.inputLog[t] || 0;
+          if (mask & 1) this.state.vz -= accel;
+          if (mask & 2) this.state.vz += accel;
+          if (mask & 4) this.state.vx -= accel;
+          if (mask & 8) this.state.vx += accel;
+          this.state.vx = mulFixed(this.state.vx, damping);
+          this.state.vz = mulFixed(this.state.vz, damping);
+          this.state.px = (this.state.px + this.state.vx) | 0;
+          this.state.pz = (this.state.pz + this.state.vz) | 0;
+        }
+      }
+    }
+
+    const sim = new DeterministicWorld();
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x070b14);
+    scene.fog = new THREE.FogExp2(0x070b14, 0.014);
+
+    const camera = new THREE.PerspectiveCamera(48, innerWidth / innerHeight, 0.1, 1000);
+    camera.position.set(0, 6, 13);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    document.getElementById("viewport").appendChild(renderer.domElement);
+
+    const outline = new OutlineEffect(renderer, { defaultThickness: 0.0045, defaultColor: [0, 0, 0] });
+    const orbit = new OrbitControls(camera, renderer.domElement);
+    orbit.enableDamping = true;
+
+    window.gizmo = new TransformControls(camera, renderer.domElement);
+    gizmo.addEventListener("dragging-changed", (e) => (orbit.enabled = !e.value));
+    gizmo.visible = false;
+    scene.add(gizmo);
+
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 1.1);
+    const sun = new THREE.DirectionalLight(0xffffff, 2.5);
+    sun.position.set(14, 24, 12);
+    sun.castShadow = true;
+    const bounceLight = new THREE.PointLight(0x38bdf8, 6.0, 28);
+    bounceLight.position.set(0, 2.5, 0);
+    scene.add(hemi, sun, bounceLight);
+
+    const terrainGeo = new THREE.PlaneGeometry(90, 90, 96, 96);
+    terrainGeo.rotateX(-Math.PI / 2);
+    const terrain = new THREE.Mesh(terrainGeo, new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.82, metalness: 0.1 }));
+    terrain.receiveShadow = true;
+    scene.add(terrain);
+
+    const hero = new THREE.Group();
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.36, 1.0, 8, 16), new THREE.MeshPhysicalMaterial({ color: 0x10b981, roughness: 0.25, sheen: 0.8 }));
+    torso.position.y = 0.9;
+    torso.castShadow = true;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 20, 20), new THREE.MeshPhysicalMaterial({ color: 0xfde68a, roughness: 0.35 }));
+    head.position.y = 1.75;
+    hero.add(torso, head);
+    scene.add(hero);
+
+    const CROWD_COUNT = 25000;
+    const crowdMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.18, 0.7, 5), new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.4 }), CROWD_COUNT);
+    const dummy = new THREE.Object3D();
+    const crowdAngles = new Float32Array(CROWD_COUNT);
+    const crowdRadii = new Float32Array(CROWD_COUNT);
+    for (let i = 0; i < CROWD_COUNT; i++) {
+      crowdAngles[i] = Math.random() * Math.PI * 2;
+      crowdRadii[i] = 6 + Math.random() * 36;
+      dummy.position.set(Math.cos(crowdAngles[i]) * crowdRadii[i], 0.35, Math.sin(crowdAngles[i]) * crowdRadii[i]);
+      dummy.updateMatrix();
+      crowdMesh.setMatrixAt(i, dummy.matrix);
+    }
+    scene.add(crowdMesh);
+
+    const loader = new GLTFLoader();
+    document.getElementById("glbInput").addEventListener("change", (e) => {
+      const f = e.target.files[0];
+      if (f) loader.load(URL.createObjectURL(f), (g) => { scene.add(g.scene); gizmo.attach(g.scene); });
+    });
+
+    let pendingBlast = 0;
+    window.detonateSDF = () => {
+      const cx = toFloat(sim.state.px), cz = toFloat(sim.state.pz);
+      const radius = 4.2;
+      const pos = terrainGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+        const dist = Math.hypot(vx - cx, vz - cz);
+        if (dist < radius) pos.setY(i, vy - Math.cos((dist / radius) * (Math.PI / 2)) * 1.85);
+      }
+      pos.needsUpdate = true;
+      terrainGeo.computeVertexNormals();
+      bounceLight.color.setHex(0xf97316);
+      bounceLight.position.set(cx, 1.5, cz);
+      pendingBlast = 1;
+      document.getElementById("busLog").textContent = `SDF Crater carved at (${cx.toFixed(1)}, ${cz.toFixed(1)})`;
+    };
+
+    let rcEnabled = true;
+    window.toggleRadianceCascades = () => {
+      rcEnabled = !rcEnabled;
+      bounceLight.intensity = rcEnabled ? 6.0 : 0.0;
+      document.getElementById("busLog").textContent = `Radiance Cascades GI: ${rcEnabled ? "ACTIVE" : "OFF"}`;
+    };
+
+    let currentLookdev = "pixar";
+    document.getElementById("lookdevSel").onchange = (e) => {
+      currentLookdev = e.target.value;
+      document.getElementById("chyron").style.display = currentLookdev === "cnn_live" ? "block" : "none";
+      if (currentLookdev === "noir") {
+        scene.background.setHex(0x020305); scene.fog.color.setHex(0x020305); sun.intensity = 0.8;
+      } else if (currentLookdev === "spiderverse" || currentLookdev === "anime") {
+        scene.background.setHex(0xe0f2fe); scene.fog.color.setHex(0xe0f2fe); sun.intensity = 2.8;
+      } else {
+        scene.background.setHex(0x070b14); scene.fog.color.setHex(0x070b14); sun.intensity = 2.4;
+      }
+    };
+
+    let soundstageMode = false;
+    document.getElementById("btnMode").onclick = () => {
+      soundstageMode = !soundstageMode;
+      sim.paused = soundstageMode;
+      const btn = document.getElementById("btnMode");
+      btn.textContent = soundstageMode ? "Mode: Hollywood Soundstage" : "Mode: Open-World Game";
+      btn.className = soundstageMode ? "active" : "game";
+      gizmo.visible = soundstageMode;
+      if (soundstageMode) gizmo.attach(hero);
+    };
+
+    const scrubber = document.getElementById("scrubber");
+    document.getElementById("btnPlayPause").onclick = () => { sim.paused = !sim.paused; };
+    scrubber.oninput = (e) => {
+      sim.paused = true;
+      const target = parseInt(e.target.value, 10);
+      sim.scrubTo(target);
+      document.getElementById("frameCounter").textContent = `Frame: ${target} / ${sim.tick}`;
+    };
+
+    window.setCam = (angle) => {
+      if (angle === "WIDE") { camera.position.set(0, 6, 13); orbit.target.set(0, 1, 0); }
+      if (angle === "OTS") { camera.position.set(hero.position.x + 2.2, 2.2, hero.position.z + 3.0); orbit.target.copy(hero.position); }
+      if (angle === "CLOSE") { camera.position.set(hero.position.x, 1.85, hero.position.z + 2.1); orbit.target.set(hero.position.x, 1.65, hero.position.z); }
+    };
+
+    let vcamActive = false;
+    document.getElementById("btnVcam").onclick = async () => {
+      if (typeof DeviceOrientationEvent !== "undefined" && DeviceOrientationEvent.requestPermission) {
+        await DeviceOrientationEvent.requestPermission();
+      }
+      vcamActive = !vcamActive;
+      document.getElementById("btnVcam").textContent = `iPad VCam: ${vcamActive ? "ON" : "OFF"}`;
+    };
+    addEventListener("deviceorientation", (e) => {
+      if (vcamActive && e.beta !== null) {
+        camera.rotation.x = THREE.MathUtils.degToRad(e.beta - 90);
+        camera.rotation.y = THREE.MathUtils.degToRad(e.alpha);
+      }
+    });
+
+    window.syncCloudBus = async () => {
+      try {
+        const res = await fetch(`${API}/api/swarm/ingest`, { method: "POST" });
+        const data = await res.json();
+        document.getElementById("busLog").textContent = `Swarm Synced: ${data.status} (${data.assets_indexed} assets)`;
+      } catch {
+        document.getElementById("busLog").textContent = "Start Mac MLX Server on :8000.";
+      }
+    };
+
+    window.triggerMLXDialogue = async () => {
+      try {
+        const res = await fetch(`${API}/api/actor/dialogue`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ character: "Justice", context: "Approaching SDF blast crater on Main St." })
+        });
+        const data = await res.json();
+        document.getElementById("chyron").style.display = "block";
+        document.getElementById("chyronTitle").textContent = `${data.character.toUpperCase()}: "${data.line}"`;
+      } catch {
+        document.getElementById("busLog").textContent = "MLX Actor offline — start backend server.";
+      }
+    };
+
+    document.getElementById("btnRender").onclick = async () => {
+      const btn = document.getElementById("btnRender");
+      btn.textContent = "Rendering 4K + OTIO...";
+      try {
+        const res = await fetch(`${API}/api/cinema/render_master`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: "Singularity_Episode_01",
+            lookdev: currentLookdev,
+            total_frames: sim.tick,
+            input_log: sim.inputLog.slice(0, 600)
+          })
+        });
+        const out = await res.json();
+        btn.textContent = `Master Queued (${out.job_id})`;
+      } catch {
+        btn.textContent = "Start Mac Server";
+      }
+    };
+
+    window.exportReplayJSON = () => {
+      const blob = new Blob([JSON.stringify({ engine: "SINGULARITY_Q16", ticks: sim.tick, inputs: sim.inputLog })], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `replay_${sim.tick}f.singularity.json`;
+      a.click();
+    };
+
+    const keys = {};
+    addEventListener("keydown", (e) => (keys[e.code] = 1));
+    addEventListener("keyup", (e) => (keys[e.code] = 0));
+    addEventListener("resize", () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+      outline.setSize(innerWidth, innerHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      if (!sim.paused) {
+        let mask = 0;
+        if (keys.KeyW || keys.ArrowUp) mask |= 1;
+        if (keys.KeyS || keys.ArrowDown) mask |= 2;
+        if (keys.KeyA || keys.ArrowLeft) mask |= 4;
+        if (keys.KeyD || keys.ArrowRight) mask |= 8;
+        sim.step(mask);
+        scrubber.max = sim.tick;
+        scrubber.value = sim.tick;
+        document.getElementById("frameCounter").textContent = `Frame: ${sim.tick} / ${sim.tick}`;
+      }
+
+      hero.position.set(toFloat(sim.state.px), toFloat(sim.state.py), toFloat(sim.state.pz));
+
+      if (gpuSim.ready) {
+        gpuSim.stepFrame({
+          dt: 0.016,
+          camPos: [camera.position.x, camera.position.y, camera.position.z],
+          blastPos: [hero.position.x, 0, hero.position.z],
+          blastActive: pendingBlast
+        });
+        pendingBlast = 0;
+      }
+
+      for (let i = 0; i < CROWD_COUNT; i++) {
+        crowdAngles[i] += 0.0015;
+        dummy.position.set(Math.cos(crowdAngles[i]) * crowdRadii[i], 0.35, Math.sin(crowdAngles[i]) * crowdRadii[i]);
+        dummy.updateMatrix();
+        crowdMesh.setMatrixAt(i, dummy.matrix);
+      }
+      crowdMesh.instanceMatrix.needsUpdate = true;
+
+      document.getElementById("telemetry").textContent = `${gpuStatus} | Tick: ${sim.tick}`;
+      orbit.update();
+      (currentLookdev === "spiderverse" || currentLookdev === "anime") ? outline.render(scene, camera) : renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>

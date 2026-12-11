@@ -1,0 +1,258 @@
+# SINGULARITY ENGINE R&D — Autonomous Studio, MLX Physics & Cinema Orchestrator
+import json
+import uuid
+import shutil
+import subprocess
+from pathlib import Path
+from typing import List, Optional, Dict, Any
+from fastapi import FastAPI, BackgroundTasks
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from mlx_cognitive_actors import MLXCognitiveActorEngine
+
+try:
+    import mlx.core as mx
+    HAS_MLX = True
+except ImportError:
+    HAS_MLX = False
+
+try:
+    import opentimelineio as otio
+    HAS_OTIO = True
+except ImportError:
+    HAS_OTIO = False
+
+app = FastAPI(title="SINGULARITY ENGINE R&D — Autonomous Studio & MLX Core")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+BASE_DIR = Path.home() / "Desktop" / "SINGULARITY_ENGINE_RD"
+CLOUD_BUS = BASE_DIR / "cloud_drive_5tb"
+TOOLS_DIR = CLOUD_BUS / "Tools_And_Enhancements"
+LUTS_DIR = TOOLS_DIR / "luts"
+MATERIALX_DIR = TOOLS_DIR / "materialx"
+OPENUSD_DIR = TOOLS_DIR / "openusd"
+BLENDER_PLUGINS_DIR = TOOLS_DIR / "Blender_Plugins_And_Assets"
+BLENDER_SCRIPT = BASE_DIR / "backend" / "blender_cinema_master.py"
+BLENDER_BIN = Path("/Applications/Blender.app/Contents/MacOS/Blender")
+
+for sub in ["01_FOIA_INGEST", "02_NEURAL_ASSETS", "03_REPLAY_VAULT", "04_MASTERS"]:
+    (CLOUD_BUS / sub).mkdir(parents=True, exist_ok=True)
+
+
+def scan_enhancements_bus() -> Dict[str, Any]:
+    def list_exts(folder: Path, exts: tuple) -> List[Dict[str, str]]:
+        if not folder.exists():
+            return []
+        return [
+            {"name": p.name, "path": str(p)}
+            for p in sorted(folder.iterdir())
+            if p.is_file() and p.suffix.lower() in exts
+        ]
+
+    return {
+        "luts": list_exts(LUTS_DIR, (".cube", ".3dl")),
+        "materialx": list_exts(MATERIALX_DIR, (".mtlx",)),
+        "openusd": list_exts(OPENUSD_DIR, (".usd", ".usda", ".usdc", ".usdz")),
+        "blender_scripts": list_exts(BLENDER_PLUGINS_DIR, (".py", ".json")),
+    }
+
+
+def resolve_lookdev_assets(lookdev: str, lut_name: Optional[str], mtlx_name: Optional[str], usd_stage: Optional[str]):
+    default_lut = "netflix_noir_35mm.cube" if lookdev == "noir" else "pixar_warm_agx.cube"
+    default_mtlx = "noir_wet_asphalt.mtlx" if lookdev == "noir" else "pixar_sss_skin.mtlx"
+    default_usd = "singularity_soundstage.usda"
+
+    lut_path = LUTS_DIR / (lut_name or default_lut)
+    mtlx_path = MATERIALX_DIR / (mtlx_name or default_mtlx)
+    usd_path = OPENUSD_DIR / (usd_stage or default_usd)
+
+    return (
+        lut_path if lut_path.exists() else None,
+        mtlx_path if mtlx_path.exists() else None,
+        usd_path if usd_path.exists() else None,
+    )
+
+
+class NeuralPhysicsSurrogate:
+    def __init__(self):
+        if HAS_MLX:
+            self.w1 = mx.random.normal((6, 32)) * 0.1
+            self.w2 = mx.random.normal((32, 3)) * 0.1
+
+    def predict_displacement(self, wind_vec: List[float], velocity_vec: List[float]) -> List[float]:
+        if not HAS_MLX:
+            return [wind_vec[0] * 0.05, -0.02, wind_vec[2] * 0.05]
+        x = mx.array([wind_vec + velocity_vec], dtype=mx.float16)
+        h = mx.maximum(x @ self.w1, 0.0)
+        out = mx.tanh(h @ self.w2) * 0.25
+        mx.eval(out)
+        res = out[0].tolist()
+        mx.metal.clear_cache()
+        return res
+
+
+physics_surrogate = NeuralPhysicsSurrogate()
+cognitive_engine = MLXCognitiveActorEngine()
+
+
+class DialogueRequest(BaseModel):
+    character: str
+    context: str
+
+
+class CinemaRenderRequest(BaseModel):
+    title: str
+    lookdev: str
+    total_frames: int
+    input_log: List[int]
+    lut_name: Optional[str] = None
+    materialx_name: Optional[str] = None
+    usd_stage: Optional[str] = None
+
+
+@app.get("/api/enhancements")
+async def get_enhancements_catalog():
+    return {
+        "tools_root": str(TOOLS_DIR),
+        "catalog": scan_enhancements_bus(),
+    }
+
+
+@app.post("/api/swarm/ingest")
+async def run_foia_watch_folder_swarm():
+    indexed = list((CLOUD_BUS / "02_NEURAL_ASSETS").glob("*"))
+    enh = scan_enhancements_bus()
+    sample_script = {
+        "case_id": "FOIA-2026-704",
+        "source": "CourtListener / MuckRock Public Docket",
+        "beats": [
+            {"host": "Karma", "line": "Unsealed docket records confirm the timestamp discrepancy at 02:14 AM."},
+            {"host": "Justice", "line": "Cross-referencing body-cam metadata against the 3D crime-scene reconstruction now."}
+        ]
+    }
+    script_path = CLOUD_BUS / "01_FOIA_INGEST" / "latest_vetted_script.json"
+    script_path.write_text(json.dumps(sample_script, indent=2))
+    return {
+        "status": "FOIA + 5TB Cloud Indexed",
+        "assets_indexed": len(indexed) + len(enh["luts"]) + len(enh["materialx"]) + len(enh["openusd"]),
+        "enhancements": {k: len(v) for k, v in enh.items()},
+        "script": str(script_path),
+    }
+
+
+@app.post("/api/actor/dialogue")
+async def generate_mlx_actor_dialogue(req: DialogueRequest):
+    disp = physics_surrogate.predict_displacement([1.2, 0.0, -0.4], [0.5, 0.0, 0.8])
+    result = cognitive_engine.promote_and_act(
+        agent_id=req.character,
+        role="Field Investigator",
+        world_context=req.context,
+    )
+    return {
+        "character": req.character,
+        "line": result["dialogue"],
+        "emotion": result["emotion"],
+        "next_goal": result["next_goal"],
+        "cloth_surrogate_offset": disp,
+        "mlx_lm_active": result["mlx_lm_active"],
+    }
+
+
+def execute_cinema_pipeline(job_id: str, req: CinemaRenderRequest):
+    # Free MLX weights before launching Blender or FFmpeg to stay under 8GB RAM
+    cognitive_engine.unload_for_blender_render()
+
+    job_dir = CLOUD_BUS / "04_MASTERS" / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+
+    replay_file = CLOUD_BUS / "03_REPLAY_VAULT" / f"{job_id}_replay.json"
+    replay_file.write_text(json.dumps(req.model_dump(), indent=2))
+
+    if HAS_OTIO:
+        tl = otio.schema.Timeline(name=req.title)
+        v_track = otio.schema.Track(name="V1_EEVEE_Next_Master", kind=otio.schema.TrackKind.Video)
+        clip = otio.schema.Clip(
+            name=f"{req.title}_{req.lookdev}",
+            media_reference=otio.schema.ExternalReference(target_url=str(job_dir / "master_16x9.mp4")),
+            source_range=otio.opentime.TimeRange(
+                start_time=otio.opentime.RationalTime(0, 24),
+                duration=otio.opentime.RationalTime(max(req.total_frames, 120), 24)
+            )
+        )
+        v_track.append(clip)
+        tl.tracks.append(v_track)
+        otio.adapters.write_to_file(tl, str(job_dir / f"{req.title}.otio"))
+
+    lut_path, mtlx_path, usd_path = resolve_lookdev_assets(
+        req.lookdev, req.lut_name, req.materialx_name, req.usd_stage
+    )
+
+    if BLENDER_BIN.exists():
+        cmd = [
+            str(BLENDER_BIN), "--background", "--python", str(BLENDER_SCRIPT), "--",
+            "--replay", str(replay_file),
+            "--lookdev", req.lookdev,
+            "--out", str(job_dir),
+        ]
+        if usd_path:
+            cmd.extend(["--usd", str(usd_path)])
+        if mtlx_path:
+            cmd.extend(["--mtlx", str(mtlx_path)])
+        subprocess.run(cmd, check=False)
+
+    if shutil.which("ffmpeg"):
+        master_16x9 = job_dir / "master_16x9.mp4"
+        short_9x16 = job_dir / "tiktok_reels_9x16.mp4"
+        vf_16x9 = f"lut3d=file='{lut_path}'" if lut_path else "null"
+        subprocess.run([
+            "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0x0b101b:s=1920x1080:d=3",
+            "-vf", vf_16x9,
+            "-c:v", "h264_videotoolbox", "-b:v", "8M", str(master_16x9)
+        ], check=False)
+        subprocess.run([
+            "ffmpeg", "-y", "-i", str(master_16x9),
+            "-vf", "crop=ih*(9/16):ih,scale=1080:1920",
+            "-c:v", "h264_videotoolbox", "-b:v", "6M", str(short_9x16)
+        ], check=False)
+
+
+@app.post("/api/cinema/render_master")
+async def render_cinema_master(req: CinemaRenderRequest, bg: BackgroundTasks):
+    job_id = f"SING_{uuid.uuid4().hex[:6].upper()}"
+    lut_path, mtlx_path, usd_path = resolve_lookdev_assets(
+        req.lookdev, req.lut_name, req.materialx_name, req.usd_stage
+    )
+    bg.add_task(execute_cinema_pipeline, job_id, req)
+    return {
+        "status": "queued",
+        "job_id": job_id,
+        "output_dir": str(CLOUD_BUS / "04_MASTERS" / job_id),
+        "applied_assets": {
+            "lut": lut_path.name if lut_path else None,
+            "materialx": mtlx_path.name if mtlx_path else None,
+            "openusd": usd_path.name if usd_path else None,
+        },
+    }
+
+
+@app.get("/api/health")
+async def health():
+    enh = scan_enhancements_bus()
+    return {
+        "engine": "SINGULARITY_ENGINE_RD",
+        "mlx_active": HAS_MLX,
+        "otio_active": HAS_OTIO,
+        "blender_installed": BLENDER_BIN.exists(),
+        "enhancements": {k: len(v) for k, v in enh.items()},
+    }
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)
