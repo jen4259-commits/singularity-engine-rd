@@ -64,6 +64,7 @@ check("OpenUSD Stage (.usda)", usd_ok, f"{len(usd_files)} valid USD stage(s)")
 rc_wgsl = (BASE / "frontend/shaders/radiance_cascades.wgsl").read_text()
 ws_wgsl = (BASE / "frontend/shaders/world_sim.wgsl").read_text()
 js_gpu = (BASE / "frontend/js/webgpu_compute.js").read_text()
+rep_js = (BASE / "frontend/js/deterministic_replay.js").read_text()
 html_ui = (BASE / "frontend/index.html").read_text()
 
 check(
@@ -72,7 +73,7 @@ check(
         "@compute" in rc_wgsl and "march_sdf_interval" in rc_wgsl,
         "carve_sdf_volume" in ws_wgsl and "step_agents" in ws_wgsl,
         "class SingularityWebGPU" in js_gpu,
-        "class DeterministicWorld" in html_ui and "SingularityWebGPU" in html_ui,
+        "class DeterministicReplayBridge" in rep_js and "SingularityWebGPU" in html_ui,
     ]),
     "All WGSL entry points and JS bindings verified",
 )
