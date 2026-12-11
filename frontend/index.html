@@ -146,6 +146,8 @@
       <button style="flex:1" onclick="gizmo.setMode('scale')">Scale</button>
     </div>
     <button class="btn-w" onclick="triggerMLXDialogue()">Trigger MLX Actor Dialogue <span>&gt;</span></button>
+    <input id="showPrompt" type="text" placeholder="Episode dialogue or case hook..." value="Unsealed docket confirms 02:14 AM timeline shift" style="background:#0f172a;color:#f8fafc;border:1px solid #334155;padding:7px 9px;border-radius:8px;font-size:11px;width:100%" />
+    <button class="btn-w" onclick="assembleShowrunnerEpisode()">Auto-Assemble Episode (OTIO + 9:16) <span>▶</span></button>
     <div id="busLog" style="font-size:11px;color:#94a3b8;line-height:1.4">Deterministic Q16.16 ECS active.</div>
   </div>
 
@@ -437,6 +439,34 @@
         document.getElementById("chyronTitle").textContent = `${data.character.toUpperCase()}: "${data.line}"`;
       } catch {
         document.getElementById("busLog").textContent = "MLX Actor offline — start backend server.";
+      }
+    };
+
+    window.assembleShowrunnerEpisode = async () => {
+      const promptEl = document.getElementById("showPrompt");
+      const dialogue = (promptEl && promptEl.value.trim()) || "Breaking reconstruction live from the soundstage.";
+      document.getElementById("busLog").textContent = "Assembling episode (WAV + LipSync + OTIO + 16:9/9:16)...";
+      try {
+        const res = await fetch(`${API}/api/showrunner/assemble`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: "Soundstage_Cut",
+            lookdev: currentLookdev,
+            dialogue,
+            lut_name: document.getElementById("lutSel").value || null,
+            materialx_name: document.getElementById("mtlxSel").value || null,
+            usd_stage: document.getElementById("usdSel").value || null,
+            render_3d: false
+          })
+        });
+        const out = await res.json();
+        document.getElementById("busLog").textContent = `Episode Queued: ${out.job_id}`;
+        setTimeout(() => {
+          if (drawerEl.classList.contains("open")) window.refreshMasters();
+        }, 2500);
+      } catch {
+        document.getElementById("busLog").textContent = "Showrunner backend unreachable.";
       }
     };
 

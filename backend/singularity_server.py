@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from mlx_cognitive_actors import MLXCognitiveActorEngine
 from mlx_physics_surrogate import MLXNeuralPhysicsSurrogate
+from showrunner_pipeline import run_autonomous_episode
 
 try:
     import mlx.core as mx
@@ -106,10 +107,14 @@ class PhysicsSurrogateRequest(BaseModel):
     steps: int = 8
 
 
-class DialogueRequest(BaseModel):
-    character: str
-    context: str
-    use_llm: bool = True
+class ShowrunnerRequest(BaseModel):
+    title: str = "Autonomous_Episode"
+    lookdev: str = "noir"
+    dialogue: str
+    lut_name: Optional[str] = None
+    materialx_name: Optional[str] = None
+    usd_stage: Optional[str] = None
+    render_3d: bool = False
 
 
 class TextToMotionRequest(BaseModel):
@@ -158,6 +163,12 @@ async def run_foia_watch_folder_swarm():
     }
 
 
+class DialogueRequest(BaseModel):
+    character: str
+    context: str
+    use_llm: bool = True
+
+
 @app.post("/api/actor/dialogue")
 async def generate_mlx_actor_dialogue(req: DialogueRequest):
     sim_out = physics_surrogate.predict_batch(
@@ -181,6 +192,51 @@ async def generate_mlx_actor_dialogue(req: DialogueRequest):
         "next_goal": result["next_goal"],
         "cloth_surrogate_offset": disp,
         "mlx_lm_active": result["mlx_lm_active"],
+    }
+
+
+def execute_showrunner_job(job_id: str, req: ShowrunnerRequest):
+    cognitive_engine.unload_for_blender_render()
+    job_dir = CLOUD_BUS / "04_MASTERS" / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    replay_file = CLOUD_BUS / "03_REPLAY_VAULT" / f"{job_id}_replay.json"
+    replay_file.write_text(json.dumps({"engine": "SINGULARITY_Q16", "inputs": [1, 1, 8, 8, 2, 4, 1, 8]}, indent=2))
+
+    lut_path, mtlx_path, usd_path = resolve_lookdev_assets(
+        req.lookdev, req.lut_name, req.materialx_name, req.usd_stage
+    )
+
+    if req.render_3d and BLENDER_BIN.exists():
+        cmd = [
+            str(BLENDER_BIN), "--background", "--python", str(BLENDER_SCRIPT), "--",
+            "--replay", str(replay_file),
+            "--lookdev", req.lookdev,
+            "--max-frames", "24",
+            "--out", str(job_dir),
+        ]
+        if usd_path:
+            cmd.extend(["--usd", str(usd_path)])
+        if mtlx_path:
+            cmd.extend(["--mtlx", str(mtlx_path)])
+        subprocess.run(cmd, check=False)
+
+    run_autonomous_episode(
+        job_dir=job_dir,
+        title=req.title,
+        lookdev=req.lookdev,
+        dialogue=req.dialogue,
+        lut_path=lut_path,
+    )
+
+
+@app.post("/api/showrunner/assemble")
+async def assemble_showrunner_episode(req: ShowrunnerRequest, bg: BackgroundTasks):
+    job_id = f"EP_{req.title[:16].upper().replace(' ', '_')}_{uuid.uuid4().hex[:4].upper()}"
+    bg.add_task(execute_showrunner_job, job_id, req)
+    return {
+        "status": "queued",
+        "job_id": job_id,
+        "output_dir": str(CLOUD_BUS / "04_MASTERS" / job_id),
     }
 
 
