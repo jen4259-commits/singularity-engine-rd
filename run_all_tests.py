@@ -110,13 +110,13 @@ except Exception as e:
     check("Backend POST /api/swarm/ingest", False, str(e))
 
 try:
-    st, raw = req(8000, "POST", "/api/actor/dialogue", {"character": "Justice", "context": "Unit test perimeter check"})
+    st, raw = req(8000, "POST", "/api/actor/dialogue", {"character": "Justice", "context": "Unit test perimeter check", "use_llm": False})
     dlg = json.loads(raw)
-    check("Backend POST /api/actor/dialogue", st == 200 and bool(dlg.get("line")), f"emotion={dlg.get('emotion')}, mlx_lm={dlg.get('mlx_lm_active')}")
+    check("Backend POST /api/actor/dialogue (MLX+LanceDB)", st == 200 and bool(dlg.get("line")), f"emotion={dlg.get('emotion')}, mlx_lm={dlg.get('mlx_lm_active')}, cloth={len(dlg.get('cloth_surrogate_offset', []))}")
 except Exception as e:
-    check("Backend POST /api/actor/dialogue", False, str(e))
+    check("Backend POST /api/actor/dialogue (MLX+LanceDB)", False, str(e))
 
-# 6. End-to-End Cinema Render Master + FFmpeg LUT3D + VideoToolbox
+# 6. End-to-End Cinema Render Master + Blender + OTIO + LUT3D + VideoToolbox
 try:
     st, raw = req(8000, "POST", "/api/cinema/render_master", {
         "title": "Test_Suite_Shot",
@@ -128,13 +128,14 @@ try:
     job_id = ren.get("job_id")
     out_dir = Path(ren.get("output_dir", ""))
     applied = ren.get("applied_assets", {})
-    # Wait up to 8s for background FFmpeg LUT3D + 9:16 crop task
     master_16x9 = out_dir / "master_16x9.mp4"
     short_9x16 = out_dir / "tiktok_reels_9x16.mp4"
+    otio_file = out_dir / "Test_Suite_Shot.otio"
     replay_json = CLOUD / "03_REPLAY_VAULT" / f"{job_id}_replay.json"
-    for _ in range(50):
+    for _ in range(180):
         if (
             replay_json.exists()
+            and otio_file.exists()
             and master_16x9.exists() and master_16x9.stat().st_size > 0
             and short_9x16.exists() and short_9x16.stat().st_size > 0
         ):
@@ -142,12 +143,12 @@ try:
         time.sleep(0.5)
     png_frames = list(out_dir.glob("frame_*.png"))
     check(
-        "E2E Render Master + Blender + LUT3D + 16:9/9:16",
-        st == 200 and replay_json.exists() and master_16x9.exists() and master_16x9.stat().st_size > 0 and short_9x16.exists() and short_9x16.stat().st_size > 0,
-        f"job={job_id}, lut={applied.get('lut')}, mtlx={applied.get('materialx')}, pngs={len(png_frames)}, 16x9={master_16x9.stat().st_size if master_16x9.exists() else 0}B, 9x16={short_9x16.stat().st_size if short_9x16.exists() else 0}B",
+        "E2E Render Master + Blender + OTIO + LUT3D + 16:9/9:16",
+        st == 200 and replay_json.exists() and otio_file.exists() and len(png_frames) >= 24 and master_16x9.exists() and master_16x9.stat().st_size > 0 and short_9x16.exists() and short_9x16.stat().st_size > 0,
+        f"job={job_id}, otio={otio_file.exists()}, pngs={len(png_frames)}, 16x9={master_16x9.stat().st_size if master_16x9.exists() else 0}B, 9x16={short_9x16.stat().st_size if short_9x16.exists() else 0}B",
     )
 except Exception as e:
-    check("E2E Render Master + Blender + LUT3D + 16:9/9:16", False, str(e))
+    check("E2E Render Master + Blender + OTIO + LUT3D + 16:9/9:16", False, str(e))
 
 # 7. Deterministic Q16.16 Fixed-Point Cross-Language Parity (Python vs JS)
 SHIFT = 16

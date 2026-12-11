@@ -4,8 +4,9 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# 5TB Cloud Drive mount (NEVER commit mounted cloud storage)
+# 5TB Cloud Drive mount & local LanceDB cache
 cloud_drive_5tb/
+.local_cache/
 
 # macOS & local artifacts
 .DS_Store

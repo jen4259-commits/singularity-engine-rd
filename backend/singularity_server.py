@@ -104,6 +104,7 @@ cognitive_engine = MLXCognitiveActorEngine()
 class DialogueRequest(BaseModel):
     character: str
     context: str
+    use_llm: bool = True
 
 
 class CinemaRenderRequest(BaseModel):
@@ -153,6 +154,7 @@ async def generate_mlx_actor_dialogue(req: DialogueRequest):
         agent_id=req.character,
         role="Field Investigator",
         world_context=req.context,
+        use_llm=req.use_llm,
     )
     return {
         "character": req.character,

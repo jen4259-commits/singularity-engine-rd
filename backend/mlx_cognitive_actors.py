@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Any
 
-DB_PATH = Path.home() / "Desktop" / "SINGULARITY_ENGINE_RD" / "cloud_drive_5tb" / "actor_memory.lance"
+DB_PATH = Path.home() / "Desktop" / "SINGULARITY_ENGINE_RD" / ".local_cache" / "actor_memory.lance"
 MODEL_ID = "mlx-community/DeepSeek-R1-Distill-Qwen-1.5B-4bit"
 
 try:
@@ -76,11 +76,11 @@ class MLXCognitiveActorEngine:
         else:
             self._mem_fallback.setdefault(agent_id, []).append(record)
 
-    def promote_and_act(self, agent_id: str, role: str, world_context: str) -> Dict[str, Any]:
+    def promote_and_act(self, agent_id: str, role: str, world_context: str, use_llm: bool = True) -> Dict[str, Any]:
         past = self.retrieve_memories(agent_id, limit=4)
         mem_block = "\n".join([f"- [{m['emotion']}] {m['event']}" for m in past]) or "- No prior memories."
 
-        if HAS_MLX_LM:
+        if HAS_MLX_LM and use_llm:
             self._ensure_model_loaded()
             prompt = (
                 f"You are {agent_id}, role: {role}, inside an open-world simulation.\n"
