@@ -199,6 +199,54 @@
     import { loadSplatFile, createDemoSplatCloud } from "./js/splat_loader.js";
 
     const API = `http://${window.location.hostname || "127.0.0.1"}:8000`;
+    const WS_URL = `ws://${window.location.hostname || "127.0.0.1"}:8000/ws/codirector`;
+
+    // =========================================================================
+    // LIVE IPAD <-> MAC WEBSOCKET CO-DIRECTOR RELAY
+    // =========================================================================
+    let coDirectorWs = null;
+    let remoteSyncLock = false;
+
+    function sendCoDirectorEvent(payload) {
+      if (!remoteSyncLock && coDirectorWs && coDirectorWs.readyState === WebSocket.OPEN) {
+        coDirectorWs.send(JSON.stringify(payload));
+      }
+    }
+
+    function connectCoDirectorRelay() {
+      try {
+        coDirectorWs = new WebSocket(WS_URL);
+        coDirectorWs.onopen = () => {
+          document.getElementById("busLog").textContent = "Co-Director WS linked (Mac <-> iPad).";
+        };
+        coDirectorWs.onmessage = (ev) => {
+          const data = JSON.parse(ev.data || "{}");
+          remoteSyncLock = true;
+          try {
+            if (data.cam_angle && typeof window._applyCamOnly === "function") {
+              window._applyCamOnly(data.cam_angle);
+            }
+            if (data.lookdev) {
+              const sel = document.getElementById("lookdevSel");
+              if (sel && sel.value !== data.lookdev) {
+                sel.value = data.lookdev;
+                sel.dispatchEvent(new Event("change"));
+              }
+            }
+            if (data.vcam && typeof data.vcam.beta === "number" && typeof data.vcam.alpha === "number") {
+              camera.rotation.x = THREE.MathUtils.degToRad(data.vcam.beta - 90);
+              camera.rotation.y = THREE.MathUtils.degToRad(data.vcam.alpha);
+            }
+          } finally {
+            remoteSyncLock = false;
+          }
+        };
+        coDirectorWs.onclose = () => {
+          setTimeout(connectCoDirectorRelay, 2500);
+        };
+      } catch {}
+    }
+    connectCoDirectorRelay();
 
     // Initialize WebGPU Compute Engine (100k agents + Radiance Cascades)
     const gpuSim = new SingularityWebGPU(100000, 512, 4);
@@ -358,10 +406,11 @@
     let currentLookdev = "pixar";
     document.getElementById("lookdevSel").onchange = (e) => {
       currentLookdev = e.target.value;
+      sendCoDirectorEvent({ type: "director_sync", lookdev: currentLookdev });
       document.getElementById("chyron").style.display = currentLookdev === "cnn_live" ? "block" : "none";
       if (currentLookdev === "noir") {
         scene.background.setHex(0x020305); scene.fog.color.setHex(0x020305); sun.intensity = 0.8;
-      } else if (currentLookdev === "spiderverse" || currentLookdev === "anime") {
+      } else if (currentLookdev === "spiderverse" || currentLookdev === "anime" || currentLookdev === "family_guy") {
         scene.background.setHex(0xe0f2fe); scene.fog.color.setHex(0xe0f2fe); sun.intensity = 2.8;
       } else {
         scene.background.setHex(0x070b14); scene.fog.color.setHex(0x070b14); sun.intensity = 2.4;
@@ -388,10 +437,14 @@
       document.getElementById("frameCounter").textContent = `Frame: ${target} / ${sim.tick}`;
     };
 
-    window.setCam = (angle) => {
+    window._applyCamOnly = (angle) => {
       if (angle === "WIDE") { camera.position.set(0, 6, 13); orbit.target.set(0, 1, 0); }
       if (angle === "OTS") { camera.position.set(hero.position.x + 2.2, 2.2, hero.position.z + 3.0); orbit.target.copy(hero.position); }
       if (angle === "CLOSE") { camera.position.set(hero.position.x, 1.85, hero.position.z + 2.1); orbit.target.set(hero.position.x, 1.65, hero.position.z); }
+    };
+    window.setCam = (angle) => {
+      window._applyCamOnly(angle);
+      sendCoDirectorEvent({ type: "director_sync", cam_angle: angle });
     };
 
     let vcamActive = false;
@@ -406,6 +459,7 @@
       if (vcamActive && e.beta !== null) {
         camera.rotation.x = THREE.MathUtils.degToRad(e.beta - 90);
         camera.rotation.y = THREE.MathUtils.degToRad(e.alpha);
+        sendCoDirectorEvent({ type: "director_sync", vcam: { alpha: e.alpha, beta: e.beta } });
       }
     });
 

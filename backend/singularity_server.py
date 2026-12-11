@@ -6,8 +6,8 @@ import shutil
 import threading
 import subprocess
 from pathlib import Path
-from typing import List, Optional, Dict, Any
-from fastapi import FastAPI, BackgroundTasks
+from typing import List, Optional, Dict, Any, Set
+from fastapi import FastAPI, BackgroundTasks, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -473,6 +473,57 @@ async def stage_job_for_publish(job_id: str):
     if res.returncode != 0:
         return {"status": "error", "detail": res.stderr.strip()}
     return json.loads(res.stdout)
+
+
+class CoDirectorRelay:
+    def __init__(self):
+        self.clients: Set[WebSocket] = set()
+        self.latest_state: Dict[str, Any] = {
+            "type": "director_sync",
+            "cam_angle": "WIDE",
+            "lookdev": "pixar",
+            "vcam": None,
+            "updated_at": int(time.time()),
+        }
+
+    async def connect(self, ws: WebSocket):
+        await ws.accept()
+        self.clients.add(ws)
+        await ws.send_json(self.latest_state)
+
+    def disconnect(self, ws: WebSocket):
+        self.clients.discard(ws)
+
+    async def broadcast(self, sender: WebSocket, payload: Dict[str, Any]):
+        payload["updated_at"] = int(time.time())
+        self.latest_state = {**self.latest_state, **payload}
+        dead: List[WebSocket] = []
+        for client in list(self.clients):
+            if client is sender:
+                continue
+            try:
+                await client.send_json(self.latest_state)
+            except Exception:
+                dead.append(client)
+        for d in dead:
+            self.disconnect(d)
+
+
+codirector_relay = CoDirectorRelay()
+
+
+@app.websocket("/ws/codirector")
+async def ws_codirector(ws: WebSocket):
+    await codirector_relay.connect(ws)
+    try:
+        while True:
+            msg = await ws.receive_json()
+            if isinstance(msg, dict):
+                await codirector_relay.broadcast(ws, msg)
+    except WebSocketDisconnect:
+        codirector_relay.disconnect(ws)
+    except Exception:
+        codirector_relay.disconnect(ws)
 
 
 @app.get("/api/health")
