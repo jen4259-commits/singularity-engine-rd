@@ -1,7 +1,9 @@
 # SINGULARITY ENGINE R&D — Autonomous Studio, MLX Physics & Cinema Orchestrator
 import json
+import time
 import uuid
 import shutil
+import threading
 import subprocess
 from pathlib import Path
 from typing import List, Optional, Dict, Any
@@ -274,6 +276,69 @@ async def render_cinema_master(req: CinemaRenderRequest, bg: BackgroundTasks):
     }
 
 
+WATCH_DIR = CLOUD_BUS / "watch_cases"
+WATCH_STATE_FILE = BASE_DIR / ".local_cache" / "processed_watch_cases.json"
+
+
+def _load_processed() -> set:
+    if WATCH_STATE_FILE.exists():
+        try:
+            return set(json.loads(WATCH_STATE_FILE.read_text()))
+        except Exception:
+            return set()
+    return set()
+
+
+def _save_processed(seen: set):
+    WATCH_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    WATCH_STATE_FILE.write_text(json.dumps(sorted(seen), indent=2))
+
+
+def watch_cases_loop():
+    WATCH_DIR.mkdir(parents=True, exist_ok=True)
+    seen = _load_processed()
+    while True:
+        try:
+            for f in sorted(WATCH_DIR.iterdir()):
+                if not f.is_file() or f.suffix.lower() not in (".txt", ".md", ".pdf"):
+                    continue
+                key = f"{f.name}:{int(f.stat().st_mtime)}"
+                if key in seen:
+                    continue
+                seen.add(key)
+                _save_processed(seen)
+                snippet = f.read_text(errors="ignore")[:400] if f.suffix.lower() != ".pdf" else f"PDF Case File: {f.name}"
+                beat = cognitive_engine.promote_and_act(
+                    agent_id="Karma",
+                    role="Investigative Host",
+                    world_context=snippet,
+                    use_llm=False,
+                )
+                job_id = f"CASE_{f.stem[:18].upper()}_{uuid.uuid4().hex[:4].upper()}"
+                req = CinemaRenderRequest(
+                    title=f.stem,
+                    lookdev="noir",
+                    total_frames=24,
+                    input_log=[1, 1, 8, 8, 2, 4, 1, 8],
+                )
+                job_dir = CLOUD_BUS / "04_MASTERS" / job_id
+                job_dir.mkdir(parents=True, exist_ok=True)
+                (job_dir / "episode_script.json").write_text(json.dumps({
+                    "source_file": f.name,
+                    "host_beat": beat,
+                }, indent=2))
+                execute_cinema_pipeline(job_id, req)
+        except Exception as exc:
+            print(f"[watch_cases] error: {exc}")
+        time.sleep(5)
+
+
+@app.on_event("startup")
+def start_watch_folder_daemon():
+    t = threading.Thread(target=watch_cases_loop, daemon=True)
+    t.start()
+
+
 @app.get("/api/health")
 async def health():
     enh = scan_enhancements_bus()
@@ -282,6 +347,7 @@ async def health():
         "mlx_active": HAS_MLX,
         "otio_active": HAS_OTIO,
         "blender_installed": BLENDER_BIN.exists(),
+        "watch_folder": str(WATCH_DIR),
         "enhancements": {k: len(v) for k, v in enh.items()},
     }
 
