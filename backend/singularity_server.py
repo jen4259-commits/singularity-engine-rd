@@ -176,20 +176,44 @@ def execute_cinema_pipeline(job_id: str, req: CinemaRenderRequest):
     replay_file = CLOUD_BUS / "03_REPLAY_VAULT" / f"{job_id}_replay.json"
     replay_file.write_text(json.dumps(req.model_dump(), indent=2))
 
+    otio_path = job_dir / f"{req.title}.otio"
     if HAS_OTIO:
-        tl = otio.schema.Timeline(name=req.title)
-        v_track = otio.schema.Track(name="V1_EEVEE_Next_Master", kind=otio.schema.TrackKind.Video)
-        clip = otio.schema.Clip(
-            name=f"{req.title}_{req.lookdev}",
-            media_reference=otio.schema.ExternalReference(target_url=str(job_dir / "master_16x9.mp4")),
-            source_range=otio.opentime.TimeRange(
-                start_time=otio.opentime.RationalTime(0, 24),
-                duration=otio.opentime.RationalTime(max(req.total_frames, 120), 24)
+        try:
+            tl = otio.schema.Timeline(name=req.title)
+            v_track = otio.schema.Track(name="V1_EEVEE_Next_Master", kind=otio.schema.TrackKind.Video)
+            clip = otio.schema.Clip(
+                name=f"{req.title}_{req.lookdev}",
+                media_reference=otio.schema.ExternalReference(target_url=str(job_dir / "master_16x9.mp4")),
+                source_range=otio.opentime.TimeRange(
+                    start_time=otio.opentime.RationalTime(0, 24),
+                    duration=otio.opentime.RationalTime(max(req.total_frames, 120), 24)
+                )
             )
-        )
-        v_track.append(clip)
-        tl.tracks.append(v_track)
-        otio.adapters.write_to_file(tl, str(job_dir / f"{req.title}.otio"))
+            v_track.append(clip)
+            tl.tracks.append(v_track)
+            otio_path.write_text(tl.to_json_string())
+        except Exception:
+            otio_path.write_text(json.dumps({
+                "OTIO_SCHEMA": "Timeline.1",
+                "name": req.title,
+                "tracks": {
+                    "OTIO_SCHEMA": "Stack.1",
+                    "name": "tracks",
+                    "children": [{
+                        "OTIO_SCHEMA": "Track.1",
+                        "name": "V1_EEVEE_Next_Master",
+                        "kind": "Video",
+                        "children": [{
+                            "OTIO_SCHEMA": "Clip.2",
+                            "name": f"{req.title}_{req.lookdev}",
+                            "media_reference": {
+                                "OTIO_SCHEMA": "ExternalReference.1",
+                                "target_url": str(job_dir / "master_16x9.mp4")
+                            }
+                        }]
+                    }]
+                }
+            }, indent=2))
 
     lut_path, mtlx_path, usd_path = resolve_lookdev_assets(
         req.lookdev, req.lut_name, req.materialx_name, req.usd_stage
