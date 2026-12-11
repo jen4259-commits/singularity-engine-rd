@@ -21,8 +21,37 @@ def parse_args():
     p.add_argument("--lookdev", default="pixar", choices=["pixar", "spiderverse", "anime", "noir", "cnn_live"])
     p.add_argument("--usd", default="", help="Optional OpenUSD (.usd/.usda/.usdc) stage to import")
     p.add_argument("--mtlx", default="", help="Optional MaterialX (.mtlx) shader graph to apply")
+    p.add_argument("--mocap", default="", help="Optional ARKit-52 + Skeletal Mocap JSON")
     p.add_argument("--out", required=True)
     return p.parse_args(argv)
+
+
+def apply_arkit52_mocap(hero_obj, mocap_path: Path):
+    if not mocap_path.exists():
+        return
+    data = json.loads(mocap_path.read_text())
+    frames = data.get("frames", [])
+    if not frames:
+        return
+    if not hero_obj.data.shape_keys:
+        hero_obj.shape_key_add(name="Basis")
+    kb = hero_obj.data.shape_keys.key_blocks
+    sample_bs = frames[0].get("arkit_blendshapes", {})
+    for name in sample_bs.keys():
+        if name not in kb:
+            hero_obj.shape_key_add(name=name)
+    for fr in frames:
+        f_idx = int(fr.get("frame", 0)) + 1
+        for name, val in fr.get("arkit_blendshapes", {}).items():
+            if name in kb:
+                kb[name].value = float(val)
+                kb[name].keyframe_insert(data_path="value", frame=f_idx)
+        skel = fr.get("skeleton") or {}
+        hips = (skel.get("retargeted_bones") or {}).get("Hips")
+        if hips and "pos" in hips:
+            hx, hy, hz = hips["pos"]
+            hero_obj.location = (float(hx), -float(hz), float(hy))
+            hero_obj.keyframe_insert(data_path="location", frame=f_idx)
 
 
 def apply_materialx_to_bsdf(bsdf, mtlx_path: Path):
@@ -183,6 +212,8 @@ def main():
     bake_deterministic_replay(hero, Path(args.replay), scene)
     if args.rhubarb:
         apply_rhubarb_lipsync(hero, Path(args.rhubarb), fps=scene.render.fps)
+    if args.mocap:
+        apply_arkit52_mocap(hero, Path(args.mocap))
 
     bpy.ops.render.render(animation=True)
     print(f"4K EEVEE Next + OIDN render completed -> {out_dir}")

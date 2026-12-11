@@ -43,9 +43,16 @@ OPENUSD_DIR = TOOLS_DIR / "openusd"
 BLENDER_PLUGINS_DIR = TOOLS_DIR / "Blender_Plugins_And_Assets"
 BLENDER_SCRIPT = BASE_DIR / "backend" / "blender_cinema_master.py"
 BLENDER_BIN = Path("/Applications/Blender.app/Contents/MacOS/Blender")
+MOCAP_PYTHON = BASE_DIR / ".venv_mocap" / "bin" / "python3"
+MOCAP_WORKER = BASE_DIR / "backend" / "mocap_worker.py"
+SHARED_BUS_DIR = CLOUD_BUS / "shared_bus"
+ANIMATIONS_DIR = SHARED_BUS_DIR / "animations"
+MOCAP_INBOX_DIR = SHARED_BUS_DIR / "mocap_inbox"
 
 for sub in ["01_FOIA_INGEST", "02_NEURAL_ASSETS", "03_REPLAY_VAULT", "04_MASTERS"]:
     (CLOUD_BUS / sub).mkdir(parents=True, exist_ok=True)
+ANIMATIONS_DIR.mkdir(parents=True, exist_ok=True)
+MOCAP_INBOX_DIR.mkdir(parents=True, exist_ok=True)
 
 app.mount("/masters", StaticFiles(directory=str(CLOUD_BUS / "04_MASTERS")), name="masters")
 
@@ -112,6 +119,11 @@ class DialogueRequest(BaseModel):
     use_llm: bool = True
 
 
+class TextToMotionRequest(BaseModel):
+    prompt: str
+    duration_s: float = 3.0
+
+
 class CinemaRenderRequest(BaseModel):
     title: str
     lookdev: str
@@ -120,6 +132,7 @@ class CinemaRenderRequest(BaseModel):
     lut_name: Optional[str] = None
     materialx_name: Optional[str] = None
     usd_stage: Optional[str] = None
+    mocap_name: Optional[str] = None
 
 
 @app.get("/api/enhancements")
@@ -235,6 +248,10 @@ def execute_cinema_pipeline(job_id: str, req: CinemaRenderRequest):
             cmd.extend(["--usd", str(usd_path)])
         if mtlx_path:
             cmd.extend(["--mtlx", str(mtlx_path)])
+        if req.mocap_name:
+            mocap_path = ANIMATIONS_DIR / req.mocap_name
+            if mocap_path.exists():
+                cmd.extend(["--mocap", str(mocap_path)])
         subprocess.run(cmd, check=False)
 
     if shutil.which("ffmpeg"):
@@ -297,11 +314,38 @@ def _save_processed(seen: set):
     WATCH_STATE_FILE.write_text(json.dumps(sorted(seen), indent=2))
 
 
+def run_video_mocap(video_path: Path):
+    if not MOCAP_PYTHON.exists() or not MOCAP_WORKER.exists():
+        return
+    subprocess.run([
+        str(MOCAP_PYTHON), str(MOCAP_WORKER),
+        "--video", str(video_path),
+        "--out", str(ANIMATIONS_DIR),
+    ], check=False)
+
+
 def watch_cases_loop():
     WATCH_DIR.mkdir(parents=True, exist_ok=True)
+    SHARED_BUS_DIR.mkdir(parents=True, exist_ok=True)
+    MOCAP_INBOX_DIR.mkdir(parents=True, exist_ok=True)
     seen = _load_processed()
     while True:
         try:
+            # 1. Watch for iPhone / camera videos across watch_cases, shared_bus, and shared_bus/mocap_inbox
+            for vdir in (WATCH_DIR, SHARED_BUS_DIR, MOCAP_INBOX_DIR):
+                if not vdir.exists():
+                    continue
+                for vf in sorted(vdir.iterdir()):
+                    if not vf.is_file() or vf.suffix.lower() not in (".mov", ".mp4", ".m4v"):
+                        continue
+                    vkey = f"video:{vf.name}:{int(vf.stat().st_mtime)}"
+                    if vkey in seen:
+                        continue
+                    seen.add(vkey)
+                    _save_processed(seen)
+                    run_video_mocap(vf)
+
+            # 2. Watch for case files (.txt/.md/.pdf)
             for f in sorted(WATCH_DIR.iterdir()):
                 if not f.is_file() or f.suffix.lower() not in (".txt", ".md", ".pdf"):
                     continue
@@ -342,6 +386,34 @@ def start_watch_folder_daemon():
     t.start()
 
 
+@app.get("/api/mocap/animations")
+async def list_mocap_animations():
+    clips = []
+    if ANIMATIONS_DIR.exists():
+        files = sorted(ANIMATIONS_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for f in files[:50]:
+            clips.append({
+                "name": f.name,
+                "size_bytes": f.stat().st_size,
+                "updated_at": int(f.stat().st_mtime),
+            })
+    return {"animations_dir": str(ANIMATIONS_DIR), "animations": clips}
+
+
+@app.post("/api/mocap/text2motion")
+async def generate_text_to_motion(req: TextToMotionRequest):
+    py_exec = str(MOCAP_PYTHON) if MOCAP_PYTHON.exists() else "python3"
+    res = subprocess.run([
+        py_exec, str(MOCAP_WORKER),
+        "--prompt", req.prompt,
+        "--duration", str(req.duration_s),
+        "--out", str(ANIMATIONS_DIR),
+    ], capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        return {"status": "error", "detail": res.stderr.strip()}
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
 @app.get("/api/masters")
 async def list_rendered_masters():
     masters_root = CLOUD_BUS / "04_MASTERS"
@@ -370,11 +442,14 @@ async def list_rendered_masters():
 @app.get("/api/health")
 async def health():
     enh = scan_enhancements_bus()
+    anim_count = len(list(ANIMATIONS_DIR.glob("*.json"))) if ANIMATIONS_DIR.exists() else 0
     return {
         "engine": "SINGULARITY_ENGINE_RD",
         "mlx_active": HAS_MLX,
         "otio_active": HAS_OTIO,
         "blender_installed": BLENDER_BIN.exists(),
+        "mocap_ready": MOCAP_PYTHON.exists() and MOCAP_WORKER.exists(),
+        "animations_count": anim_count,
         "watch_folder": str(WATCH_DIR),
         "enhancements": {k: len(v) for k, v in enh.items()},
     }
