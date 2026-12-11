@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import List, Optional, Dict, Any
 from fastapi import FastAPI, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from mlx_cognitive_actors import MLXCognitiveActorEngine
@@ -45,6 +46,8 @@ BLENDER_BIN = Path("/Applications/Blender.app/Contents/MacOS/Blender")
 
 for sub in ["01_FOIA_INGEST", "02_NEURAL_ASSETS", "03_REPLAY_VAULT", "04_MASTERS"]:
     (CLOUD_BUS / sub).mkdir(parents=True, exist_ok=True)
+
+app.mount("/masters", StaticFiles(directory=str(CLOUD_BUS / "04_MASTERS")), name="masters")
 
 
 def scan_enhancements_bus() -> Dict[str, Any]:
@@ -337,6 +340,31 @@ def watch_cases_loop():
 def start_watch_folder_daemon():
     t = threading.Thread(target=watch_cases_loop, daemon=True)
     t.start()
+
+
+@app.get("/api/masters")
+async def list_rendered_masters():
+    masters_root = CLOUD_BUS / "04_MASTERS"
+    jobs = []
+    if masters_root.exists():
+        dirs = [d for d in masters_root.iterdir() if d.is_dir()]
+        dirs.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+        for d in dirs[:30]:
+            m16 = d / "master_16x9.mp4"
+            m9 = d / "tiktok_reels_9x16.mp4"
+            otio_files = list(d.glob("*.otio"))
+            pngs = list(d.glob("frame_*.png"))
+            jobs.append({
+                "job_id": d.name,
+                "updated_at": int(d.stat().st_mtime),
+                "has_16x9": m16.exists() and m16.stat().st_size > 0,
+                "has_9x16": m9.exists() and m9.stat().st_size > 0,
+                "url_16x9": f"/masters/{d.name}/master_16x9.mp4" if m16.exists() else None,
+                "url_9x16": f"/masters/{d.name}/tiktok_reels_9x16.mp4" if m9.exists() else None,
+                "otio": otio_files[0].name if otio_files else None,
+                "png_count": len(pngs),
+            })
+    return {"masters": jobs}
 
 
 @app.get("/api/health")

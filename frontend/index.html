@@ -46,6 +46,37 @@
       border-left: 6px solid #ef4444; padding: 12px 18px; border-radius: 6px; display: none;
     }
     #telemetry { font-family: ui-monospace, monospace; font-size: 11px; color: #38bdf8; }
+    .playback-drawer {
+      position: fixed; top: 76px; right: 12px; bottom: 84px; width: 350px; max-width: calc(100vw - 24px);
+      z-index: 14; background: rgba(10, 14, 22, 0.95); backdrop-filter: blur(18px);
+      padding: 14px; border-radius: 14px; border: 1px solid rgba(56, 189, 248, 0.35);
+      display: flex; flex-direction: column; gap: 10px;
+      transform: translateX(115%); transition: transform 0.24s ease;
+    }
+    .playback-drawer.open { transform: translateX(0); }
+    #masterVideo {
+      width: 100%; max-height: 220px; background: #000; border-radius: 10px;
+      border: 1px solid #334155; object-fit: contain;
+    }
+    #masterList { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+    .master-card {
+      background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 8px 10px;
+      display: flex; flex-direction: column; gap: 6px; font-size: 11px;
+    }
+    .master-card.active { border-color: #38bdf8; background: #172554; }
+    #touchPad {
+      position: fixed; bottom: 88px; right: 18px; z-index: 12;
+      display: none; gap: 12px; align-items: flex-end; user-select: none; -webkit-user-select: none;
+    }
+    #touchPad.show { display: flex; }
+    .dpad-grid { display: grid; grid-template-columns: repeat(3, 54px); gap: 6px; }
+    .tbtn {
+      height: 54px; min-width: 54px; border-radius: 14px; font-size: 15px; font-weight: 700;
+      background: rgba(30, 41, 59, 0.85); border: 1px solid rgba(148, 163, 184, 0.45);
+      color: #f8fafc; touch-action: none;
+    }
+    .tbtn:active { background: #2563eb; border-color: #93c5fd; transform: scale(0.96); }
+    .tactions { display: flex; flex-direction: column; gap: 6px; }
   </style>
   <script type="importmap">
     {
@@ -74,8 +105,10 @@
       <button onclick="setCam('OTS')">Cam 2: OTS</button>
       <button onclick="setCam('CLOSE')">Cam 3: Close</button>
     </div>
-    <div style="display:flex;gap:8px;align-items:center">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <span id="telemetry">Init WebGPU...</span>
+      <button id="btnTouch">Touch Pad</button>
+      <button id="btnDrawer" class="active">Masters Drawer</button>
       <button id="btnVcam">iPad VCam: OFF</button>
       <button id="btnRender" class="danger">Batch Blender 4K + OTIO</button>
     </div>
@@ -92,9 +125,18 @@
     <select id="mtlxSel"><option value="">MaterialX: Auto</option></select>
     <select id="usdSel"><option value="">OpenUSD Stage: Auto</option></select>
     <label style="display:block;text-align:center;background:#1e293b;padding:8px;border-radius:8px;border:1px dashed #64748b;cursor:pointer;font-size:12px">
-      Load Hunyuan3D / 3DGS (.glb)
+      Load Hunyuan3D Mesh (.glb)
       <input type="file" id="glbInput" accept=".glb,.gltf" style="display:none" />
     </label>
+    <label style="display:block;text-align:center;background:#0f172a;padding:8px;border-radius:8px;border:1px dashed #38bdf8;cursor:pointer;font-size:12px;color:#7dd3fc">
+      Load 3DGS Splat (.splat / .ply)
+      <input type="file" id="splatInput" accept=".splat,.ply" style="display:none" />
+    </label>
+    <button class="btn-w" onclick="spawnDemoSplat()">Spawn Demo 3DGS Splat <span>*</span></button>
+    <div style="display:flex;align-items:center;gap:6px;font-size:11px;color:#94a3b8">
+      <span>Splat Size</span>
+      <input type="range" id="splatSize" min="0.04" max="0.45" step="0.01" value="0.16" />
+    </div>
 
     <div class="lbl">3. Gizmo &amp; MLX Cognitive Actors</div>
     <div style="display:flex;gap:4px">
@@ -111,6 +153,34 @@
     <p id="chyronSub" style="font-size:12px;color:#cbd5e1">AUTONOMOUS MULTI-CAMERA BROADCAST • VERIFIED FOIA RECORD</p>
   </div>
 
+  <aside id="playbackDrawer" class="playback-drawer">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong style="font-size:13px">Live Masters Playback (5TB)</strong>
+      <div style="display:flex;gap:6px">
+        <button onclick="refreshMasters()">Refresh</button>
+        <button onclick="toggleDrawer()">Close</button>
+      </div>
+    </div>
+    <video id="masterVideo" controls playsinline preload="metadata"></video>
+    <div id="nowPlaying" style="font-size:11px;color:#38bdf8">Select any rendered 16:9 or 9:16 master below.</div>
+    <div id="masterList"></div>
+  </aside>
+
+  <div id="touchPad">
+    <div class="dpad-grid">
+      <div></div>
+      <button class="tbtn" data-key="KeyW">W</button>
+      <div></div>
+      <button class="tbtn" data-key="KeyA">A</button>
+      <button class="tbtn" data-key="KeyS">S</button>
+      <button class="tbtn" data-key="KeyD">D</button>
+    </div>
+    <div class="tactions">
+      <button class="tbtn" style="background:rgba(220,38,38,0.85)" onclick="detonateSDF()">SDF</button>
+      <button class="tbtn" style="background:rgba(37,99,235,0.85)" onclick="cycleCam()">CAM</button>
+    </div>
+  </div>
+
   <div class="timeline-bar">
     <button id="btnPlayPause">Pause / Scrub</button>
     <span style="font-size:12px;font-weight:700;min-width:95px" id="frameCounter">Frame: 0 / 0</span>
@@ -125,6 +195,7 @@
     import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
     import { OutlineEffect } from "three/addons/effects/OutlineEffect.js";
     import { SingularityWebGPU } from "./js/webgpu_compute.js";
+    import { loadSplatFile, createDemoSplatCloud } from "./js/splat_loader.js";
 
     const API = `http://${window.location.hostname || "127.0.0.1"}:8000`;
 
@@ -416,8 +487,126 @@
     };
 
     const keys = {};
+    window.keys = keys;
     addEventListener("keydown", (e) => (keys[e.code] = 1));
     addEventListener("keyup", (e) => (keys[e.code] = 0));
+
+    // =========================================================================
+    // 3D GAUSSIAN SPLATTING (.splat / .ply) LOADER & DEMO CLOUD
+    // =========================================================================
+    let activeSplat = null;
+    function attachSplat(cloud, count, label) {
+      if (activeSplat) scene.remove(activeSplat);
+      activeSplat = cloud;
+      scene.add(cloud);
+      gizmo.attach(cloud);
+      document.getElementById("busLog").textContent = `3DGS Loaded: ${label} (${count.toLocaleString()} splats)`;
+    }
+
+    document.getElementById("splatInput").addEventListener("change", async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      document.getElementById("busLog").textContent = `Parsing ${f.name}...`;
+      try {
+        const { cloud, count } = await loadSplatFile(f);
+        attachSplat(cloud, count, f.name);
+      } catch (err) {
+        document.getElementById("busLog").textContent = `Splat load failed: ${err.message}`;
+      }
+    });
+
+    window.spawnDemoSplat = () => {
+      const { cloud, count } = createDemoSplatCloud(16000);
+      attachSplat(cloud, count, "Demo Hologram");
+    };
+
+    document.getElementById("splatSize").oninput = (e) => {
+      if (activeSplat && activeSplat.material) {
+        activeSplat.material.size = parseFloat(e.target.value);
+      }
+    };
+
+    // =========================================================================
+    // LIVE PLAYBACK DRAWER (5TB /api/masters + /masters/*.mp4)
+    // =========================================================================
+    const drawerEl = document.getElementById("playbackDrawer");
+    const videoEl = document.getElementById("masterVideo");
+    const nowPlayingEl = document.getElementById("nowPlaying");
+    const masterListEl = document.getElementById("masterList");
+
+    window.toggleDrawer = () => {
+      drawerEl.classList.toggle("open");
+      if (drawerEl.classList.contains("open")) refreshMasters();
+    };
+    document.getElementById("btnDrawer").onclick = window.toggleDrawer;
+
+    window.playMaster = (url, label, cardId) => {
+      videoEl.src = `${API}${url}?t=${Date.now()}`;
+      videoEl.play().catch(() => {});
+      nowPlayingEl.textContent = `Playing: ${label}`;
+      document.querySelectorAll(".master-card").forEach((c) => c.classList.remove("active"));
+      const card = document.getElementById(cardId);
+      if (card) card.classList.add("active");
+    };
+
+    window.refreshMasters = async () => {
+      masterListEl.innerHTML = `<div style="font-size:11px;color:#94a3b8">Scanning 5TB /04_MASTERS...</div>`;
+      try {
+        const res = await fetch(`${API}/api/masters`);
+        const { masters } = await res.json();
+        if (!masters || masters.length === 0) {
+          masterListEl.innerHTML = `<div style="font-size:11px;color:#94a3b8">No masters rendered yet.</div>`;
+          return;
+        }
+        masterListEl.innerHTML = masters.map((m, idx) => {
+          const cid = `mcard_${idx}`;
+          const b16 = m.has_16x9
+            ? `<button onclick="playMaster('${m.url_16x9}','${m.job_id} (16:9)','${cid}')">Play 16:9</button>`
+            : `<button disabled style="opacity:.4">16:9 Pending</button>`;
+          const b9 = m.has_9x16
+            ? `<button onclick="playMaster('${m.url_9x16}','${m.job_id} (9:16)','${cid}')">Play 9:16</button>`
+            : `<button disabled style="opacity:.4">9:16 Pending</button>`;
+          return `
+            <div class="master-card" id="${cid}">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <strong>${m.job_id}</strong>
+                <span style="color:#94a3b8">${m.png_count}f ${m.otio ? "• OTIO" : ""}</span>
+              </div>
+              <div style="display:flex;gap:6px">${b16}${b9}</div>
+            </div>`;
+        }).join("");
+      } catch {
+        masterListEl.innerHTML = `<div style="font-size:11px;color:#f87171">Backend :8000 unreachable.</div>`;
+      }
+    };
+
+    // =========================================================================
+    // IPAD TOUCH CONTROLS (VIRTUAL D-PAD + ACTION BUTTONS)
+    // =========================================================================
+    const touchPadEl = document.getElementById("touchPad");
+    const isTouch = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
+    if (isTouch) touchPadEl.classList.add("show");
+
+    document.getElementById("btnTouch").onclick = () => {
+      touchPadEl.classList.toggle("show");
+    };
+
+    const camOrder = ["WIDE", "OTS", "CLOSE"];
+    let camIdx = 0;
+    window.cycleCam = () => {
+      camIdx = (camIdx + 1) % camOrder.length;
+      window.setCam(camOrder[camIdx]);
+    };
+
+    document.querySelectorAll(".tbtn[data-key]").forEach((btn) => {
+      const code = btn.getAttribute("data-key");
+      const press = (e) => { e.preventDefault(); keys[code] = 1; };
+      const release = (e) => { e.preventDefault(); keys[code] = 0; };
+      btn.addEventListener("pointerdown", press);
+      btn.addEventListener("pointerup", release);
+      btn.addEventListener("pointercancel", release);
+      btn.addEventListener("pointerleave", release);
+    });
     addEventListener("resize", () => {
       camera.aspect = innerWidth / innerHeight;
       camera.updateProjectionMatrix();
