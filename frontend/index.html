@@ -97,6 +97,7 @@
       <select id="lookdevSel">
         <option value="pixar">Lookdev: Pixar SSS</option>
         <option value="spiderverse">Lookdev: Spider-Verse 2.5D</option>
+        <option value="family_guy">Lookdev: Family Guy / 2D Cel</option>
         <option value="anime">Lookdev: Anime Grease Pencil</option>
         <option value="noir">Lookdev: HBO/Netflix 35mm Noir</option>
         <option value="cnn_live">Lookdev: CNN / Dick Wolf Live</option>
@@ -650,7 +651,7 @@
 
       document.getElementById("telemetry").textContent = `${gpuStatus} | Tick: ${sim.tick}`;
       orbit.update();
-      (currentLookdev === "spiderverse" || currentLookdev === "anime") ? outline.render(scene, camera) : renderer.render(scene, camera);
+      (currentLookdev === "spiderverse" || currentLookdev === "anime" || currentLookdev === "family_guy") ? outline.render(scene, camera) : renderer.render(scene, camera);
     }
     animate();
   </script>

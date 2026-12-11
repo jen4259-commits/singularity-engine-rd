@@ -45,6 +45,8 @@ BLENDER_SCRIPT = BASE_DIR / "backend" / "blender_cinema_master.py"
 BLENDER_BIN = Path("/Applications/Blender.app/Contents/MacOS/Blender")
 MOCAP_PYTHON = BASE_DIR / ".venv_mocap" / "bin" / "python3"
 MOCAP_WORKER = BASE_DIR / "backend" / "mocap_worker.py"
+PUBLISH_WORKER = BASE_DIR / "backend" / "publish_prep.py"
+READY_TO_PUBLISH_DIR = CLOUD_BUS / "READY_TO_PUBLISH"
 SHARED_BUS_DIR = CLOUD_BUS / "shared_bus"
 ANIMATIONS_DIR = SHARED_BUS_DIR / "animations"
 MOCAP_INBOX_DIR = SHARED_BUS_DIR / "mocap_inbox"
@@ -276,6 +278,13 @@ def execute_cinema_pipeline(job_id: str, req: CinemaRenderRequest):
             "-c:v", "h264_videotoolbox", "-b:v", "6M", str(short_9x16)
         ], check=False)
 
+    if PUBLISH_WORKER.exists():
+        py_exec = str(MOCAP_PYTHON) if MOCAP_PYTHON.exists() else "python3"
+        subprocess.run([
+            py_exec, str(PUBLISH_WORKER),
+            "--job-dir", str(job_dir),
+        ], check=False)
+
 
 @app.post("/api/cinema/render_master")
 async def render_cinema_master(req: CinemaRenderRequest, bg: BackgroundTasks):
@@ -423,7 +432,8 @@ async def list_rendered_masters():
         dirs.sort(key=lambda d: d.stat().st_mtime, reverse=True)
         for d in dirs[:30]:
             m16 = d / "master_16x9.mp4"
-            m9 = d / "tiktok_reels_9x16.mp4"
+            m9_cap = d / "tiktok_reels_9x16_captioned.mp4"
+            m9 = m9_cap if (m9_cap.exists() and m9_cap.stat().st_size > 0) else (d / "tiktok_reels_9x16.mp4")
             otio_files = list(d.glob("*.otio"))
             pngs = list(d.glob("frame_*.png"))
             jobs.append({
@@ -431,12 +441,38 @@ async def list_rendered_masters():
                 "updated_at": int(d.stat().st_mtime),
                 "has_16x9": m16.exists() and m16.stat().st_size > 0,
                 "has_9x16": m9.exists() and m9.stat().st_size > 0,
+                "captioned": m9 == m9_cap and m9_cap.exists(),
                 "url_16x9": f"/masters/{d.name}/master_16x9.mp4" if m16.exists() else None,
-                "url_9x16": f"/masters/{d.name}/tiktok_reels_9x16.mp4" if m9.exists() else None,
+                "url_9x16": f"/masters/{d.name}/{m9.name}" if m9.exists() else None,
                 "otio": otio_files[0].name if otio_files else None,
                 "png_count": len(pngs),
             })
     return {"masters": jobs}
+
+
+@app.get("/api/publish/ready")
+async def list_ready_to_publish():
+    meta_dir = READY_TO_PUBLISH_DIR / "Metadata"
+    manifests = []
+    if meta_dir.exists():
+        for mf in sorted(meta_dir.glob("*_publish_manifest.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:30]:
+            try:
+                manifests.append(json.loads(mf.read_text()))
+            except Exception:
+                continue
+    return {"ready_dir": str(READY_TO_PUBLISH_DIR), "count": len(manifests), "items": manifests}
+
+
+@app.post("/api/publish/stage/{job_id}")
+async def stage_job_for_publish(job_id: str):
+    job_dir = CLOUD_BUS / "04_MASTERS" / job_id
+    if not job_dir.exists():
+        return {"status": "not_found", "job_id": job_id}
+    py_exec = str(MOCAP_PYTHON) if MOCAP_PYTHON.exists() else "python3"
+    res = subprocess.run([py_exec, str(PUBLISH_WORKER), "--job-dir", str(job_dir)], capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        return {"status": "error", "detail": res.stderr.strip()}
+    return json.loads(res.stdout)
 
 
 @app.get("/api/health")

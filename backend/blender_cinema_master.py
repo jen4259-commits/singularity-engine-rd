@@ -18,10 +18,11 @@ def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--replay", required=True)
     p.add_argument("--rhubarb", default="")
-    p.add_argument("--lookdev", default="pixar", choices=["pixar", "spiderverse", "anime", "noir", "cnn_live"])
+    p.add_argument("--lookdev", default="pixar", choices=["pixar", "spiderverse", "anime", "family_guy", "noir", "cnn_live"])
     p.add_argument("--usd", default="", help="Optional OpenUSD (.usd/.usda/.usdc) stage to import")
     p.add_argument("--mtlx", default="", help="Optional MaterialX (.mtlx) shader graph to apply")
     p.add_argument("--mocap", default="", help="Optional ARKit-52 + Skeletal Mocap JSON")
+    p.add_argument("--max-frames", type=int, default=0, help="Optional frame cap for rapid lookdev tests")
     p.add_argument("--out", required=True)
     return p.parse_args(argv)
 
@@ -74,6 +75,35 @@ def apply_materialx_to_bsdf(bsdf, mtlx_path: Path):
         print(f"MaterialX parse warning: {exc}")
 
 
+def add_grease_pencil_lineart(scene, lookdev: str):
+    """Creates a Grease Pencil 3.0 Line Art contour pass for Spider-Verse, Anime, and Family Guy 2D."""
+    try:
+        bpy.ops.object.grease_pencil_add(type="EMPTY", location=(0, 0, 0))
+        gp = bpy.context.active_object
+        gp.name = f"Singularity_LineArt_{lookdev}"
+        layer = gp.data.layers.new("InkLines")
+        layer.frames.new(1)
+
+        ink_mat = bpy.data.materials.new("Singularity_Ink_Mat")
+        bpy.data.materials.create_gpencil_data(ink_mat)
+        ink_mat.grease_pencil.color = (0.01, 0.01, 0.015, 1.0)
+        gp.data.materials.append(ink_mat)
+
+        mod = gp.modifiers.new("LineArt", "LINEART")
+        mod.source_type = "SCENE"
+        mod.target_layer = "InkLines"
+        mod.target_material = ink_mat
+        mod.radius = 0.018 if lookdev == "family_guy" else (0.014 if lookdev == "spiderverse" else 0.010)
+    except Exception as exc:
+        print(f"Grease Pencil LineArt fallback warning: {exc}")
+        scene.render.use_freestyle = True
+
+
+def _set_input(node, name: str, val):
+    if name in node.inputs:
+        node.inputs[name].default_value = val
+
+
 def configure_eevee_next_metal_oidn(scene, lookdev: str, out_dir: Path):
     engines = [item.identifier for item in scene.render.bl_rna.properties["engine"].enum_items]
     scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in engines else "BLENDER_EEVEE"
@@ -88,38 +118,94 @@ def configure_eevee_next_metal_oidn(scene, lookdev: str, out_dir: Path):
     scene.render.image_settings.file_format = "PNG"
     scene.render.filepath = str(out_dir / "frame_")
 
-    # Blender 5.x uses compositing_node_group; 4.x uses scene.use_nodes / scene.node_tree
-    if hasattr(scene, "use_nodes") and getattr(scene, "node_tree", None) is not None:
+    # True ACEScg working color space + AgX / ACES display transform
+    try:
+        scene.sequencer_colorspace_settings.name = "ACEScg"
+    except Exception:
+        pass
+    for vt in ("ACES 2.0", "AgX", "Filmic"):
+        try:
+            scene.view_settings.view_transform = vt
+            break
+        except Exception:
+            continue
+
+    # Enable Metal GPU-accelerated Compositor (Blender 5.x)
+    if hasattr(scene.render, "compositor_device"):
+        scene.render.compositor_device = "GPU"
+
+    # Build Blender 5.x CompositorNodeTree (or 4.x scene.node_tree fallback)
+    if hasattr(scene, "compositing_node_group"):
+        tree = bpy.data.node_groups.new(f"SingularityComp_{lookdev}", "CompositorNodeTree")
+        tree.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        scene.compositing_node_group = tree
+        out_node = tree.nodes.new("NodeGroupOutput")
+        out_socket = out_node.inputs[0]
+    else:
         scene.use_nodes = True
         tree = scene.node_tree
         tree.nodes.clear()
-        rl = tree.nodes.new("CompositorNodeRLayers")
-        denoise = tree.nodes.new("CompositorNodeDenoise")
-        denoise.use_hdr = True
-        comp = tree.nodes.new("CompositorNodeComposite")
-        tree.links.new(rl.outputs["Image"], denoise.inputs["Image"])
+        out_node = tree.nodes.new("CompositorNodeComposite")
+        out_socket = out_node.inputs["Image"]
 
-        if lookdev == "noir":
-            bw = tree.nodes.new("CompositorNodeRGBToBW")
-            bc = tree.nodes.new("CompositorNodeBrightContrast")
-            bc.inputs["Contrast"].default_value = 35.0
-            tree.links.new(denoise.outputs["Image"], bw.inputs["Image"])
-            tree.links.new(bw.outputs["Val"], bc.inputs["Image"])
-            tree.links.new(bc.outputs["Image"], comp.inputs["Image"])
-        elif lookdev in ("spiderverse", "anime"):
-            scene.render.use_freestyle = True
-            scene.view_layers[0].freestyle_settings.linesets.new("InkLines")
-            poster = tree.nodes.new("CompositorNodePosterize")
-            poster.inputs["Steps"].default_value = 6.0 if lookdev == "spiderverse" else 4.0
-            tree.links.new(denoise.outputs["Image"], poster.inputs["Image"])
-            tree.links.new(poster.outputs["Image"], comp.inputs["Image"])
-        else:
-            scene.view_settings.view_transform = "AgX"
-            tree.links.new(denoise.outputs["Image"], comp.inputs["Image"])
+    rl = tree.nodes.new("CompositorNodeRLayers")
+    denoise = tree.nodes.new("CompositorNodeDenoise")
+    _set_input(denoise, "HDR", True)
+    tree.links.new(rl.outputs["Image"], denoise.inputs["Image"])
+    tail = denoise.outputs["Image"]
+
+    if lookdev == "noir":
+        # Anamorphic horizontal lens streaks + warm 35mm film halation bloom + high contrast
+        streaks = tree.nodes.new("CompositorNodeGlare")
+        _set_input(streaks, "Type", "Streaks")
+        _set_input(streaks, "Quality", "High")
+        _set_input(streaks, "Threshold", 0.85)
+        _set_input(streaks, "Strength", 0.35)
+        _set_input(streaks, "Streaks", 2)
+        _set_input(streaks, "Streaks Angle", 0.0)
+        _set_input(streaks, "Tint", (0.55, 0.78, 1.0, 1.0))
+
+        halation = tree.nodes.new("CompositorNodeGlare")
+        _set_input(halation, "Type", "Fog Glow")
+        _set_input(halation, "Quality", "High")
+        _set_input(halation, "Threshold", 0.72)
+        _set_input(halation, "Strength", 0.28)
+        _set_input(halation, "Size", 7)
+        _set_input(halation, "Tint", (1.0, 0.48, 0.28, 1.0))
+
+        bc = tree.nodes.new("CompositorNodeBrightContrast")
+        _set_input(bc, "Contrast", 22.0)
+
+        tree.links.new(tail, streaks.inputs["Image"])
+        tree.links.new(streaks.outputs["Image"], halation.inputs["Image"])
+        tree.links.new(halation.outputs["Image"], bc.inputs["Image"])
+        tail = bc.outputs["Image"]
+
+    elif lookdev in ("spiderverse", "anime", "family_guy"):
+        # Grease Pencil 3.0 Vector Ink-Line Contours + Cel Posterize + Rim Glow
+        add_grease_pencil_lineart(scene, lookdev)
+        poster = tree.nodes.new("CompositorNodePosterize")
+        _set_input(poster, "Steps", 6.0 if lookdev == "spiderverse" else 4.0)
+
+        glow = tree.nodes.new("CompositorNodeGlare")
+        _set_input(glow, "Type", "Fog Glow")
+        _set_input(glow, "Threshold", 1.0)
+        _set_input(glow, "Strength", 0.18 if lookdev == "spiderverse" else 0.08)
+
+        tree.links.new(tail, poster.inputs["Image"])
+        tree.links.new(poster.outputs["Image"], glow.inputs["Image"])
+        tail = glow.outputs["Image"]
+
     else:
-        scene.view_settings.view_transform = "AgX"
-        if lookdev in ("spiderverse", "anime"):
-            scene.render.use_freestyle = True
+        # Pixar SSS / CNN Broadcast: clean ACEScg/AgX + subtle optical bloom
+        glow = tree.nodes.new("CompositorNodeGlare")
+        _set_input(glow, "Type", "Fog Glow")
+        _set_input(glow, "Threshold", 1.1)
+        _set_input(glow, "Strength", 0.14)
+        tree.links.new(tail, glow.inputs["Image"])
+        tail = glow.outputs["Image"]
+
+    tree.links.new(tail, out_socket)
 
 
 def bake_deterministic_replay(hero_obj, replay_path: Path, scene):
@@ -214,9 +300,11 @@ def main():
         apply_rhubarb_lipsync(hero, Path(args.rhubarb), fps=scene.render.fps)
     if args.mocap:
         apply_arkit52_mocap(hero, Path(args.mocap))
+    if args.max_frames > 0:
+        scene.frame_end = min(scene.frame_end, args.max_frames)
 
     bpy.ops.render.render(animation=True)
-    print(f"4K EEVEE Next + OIDN render completed -> {out_dir}")
+    print(f"ACEScg + GPU Compositor ({args.lookdev}) render completed -> {out_dir}")
 
 
 if __name__ == "__main__":
