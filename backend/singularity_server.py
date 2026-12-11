@@ -210,14 +210,21 @@ def execute_cinema_pipeline(job_id: str, req: CinemaRenderRequest):
         master_16x9 = job_dir / "master_16x9.mp4"
         short_9x16 = job_dir / "tiktok_reels_9x16.mp4"
         vf_16x9 = f"lut3d=file='{lut_path}'" if lut_path else "null"
+        png_frames = sorted(job_dir.glob("frame_*.png"))
+        if png_frames:
+            ffmpeg_in = ["-framerate", "24", "-i", str(job_dir / "frame_%04d.png")]
+        else:
+            ffmpeg_in = ["-f", "lavfi", "-i", "color=c=0x0b101b:s=1920x1080:d=3"]
         subprocess.run([
-            "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0x0b101b:s=1920x1080:d=3",
+            "ffmpeg", "-y", *ffmpeg_in,
             "-vf", vf_16x9,
+            "-pix_fmt", "yuv420p",
             "-c:v", "h264_videotoolbox", "-b:v", "8M", str(master_16x9)
         ], check=False)
         subprocess.run([
             "ffmpeg", "-y", "-i", str(master_16x9),
             "-vf", "crop=ih*(9/16):ih,scale=1080:1920",
+            "-pix_fmt", "yuv420p",
             "-c:v", "h264_videotoolbox", "-b:v", "6M", str(short_9x16)
         ], check=False)
 

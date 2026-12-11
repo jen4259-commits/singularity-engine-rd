@@ -84,6 +84,9 @@
 
     <div class="lbl">2. Neural Assets &amp; 5TB Cloud Bus</div>
     <button class="btn-w" onclick="syncCloudBus()">Sync 5TB Cloud / FOIA Swarm <span>~</span></button>
+    <select id="lutSel"><option value="">LUT: Auto (Lookdev)</option></select>
+    <select id="mtlxSel"><option value="">MaterialX: Auto</option></select>
+    <select id="usdSel"><option value="">OpenUSD Stage: Auto</option></select>
     <label style="display:block;text-align:center;background:#1e293b;padding:8px;border-radius:8px;border:1px dashed #64748b;cursor:pointer;font-size:12px">
       Load Hunyuan3D / 3DGS (.glb)
       <input type="file" id="glbInput" accept=".glb,.gltf" style="display:none" />
@@ -355,6 +358,27 @@
       }
     };
 
+    async function loadEnhancements() {
+      try {
+        const res = await fetch(`${API}/api/enhancements`);
+        const { catalog } = await res.json();
+        const fill = (id, items, prefix) => {
+          const sel = document.getElementById(id);
+          if (!sel || !items) return;
+          items.forEach((item) => {
+            const opt = document.createElement("option");
+            opt.value = item.name;
+            opt.textContent = `${prefix}: ${item.name}`;
+            sel.appendChild(opt);
+          });
+        };
+        fill("lutSel", catalog.luts, "LUT");
+        fill("mtlxSel", catalog.materialx, "MTLX");
+        fill("usdSel", catalog.openusd, "USD");
+      } catch {}
+    }
+    loadEnhancements();
+
     document.getElementById("btnRender").onclick = async () => {
       const btn = document.getElementById("btnRender");
       btn.textContent = "Rendering 4K + OTIO...";
@@ -366,7 +390,10 @@
             title: "Singularity_Episode_01",
             lookdev: currentLookdev,
             total_frames: sim.tick,
-            input_log: sim.inputLog.slice(0, 600)
+            input_log: sim.inputLog.slice(0, 600),
+            lut_name: document.getElementById("lutSel").value || null,
+            materialx_name: document.getElementById("mtlxSel").value || null,
+            usd_stage: document.getElementById("usdSel").value || null
           })
         });
         const out = await res.json();
