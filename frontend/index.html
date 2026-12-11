@@ -196,6 +196,7 @@
     import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
     import { OutlineEffect } from "three/addons/effects/OutlineEffect.js";
     import { SingularityWebGPU } from "./js/webgpu_compute.js";
+    import { DeterministicReplayBridge, toFixed, toFloat } from "./js/deterministic_replay.js";
     import { loadSplatFile, createDemoSplatCloud } from "./js/splat_loader.js";
 
     const API = `http://${window.location.hostname || "127.0.0.1"}:8000`;
@@ -260,57 +261,8 @@
         gpuStatus = "WebGL2 Hybrid";
       });
 
-    // Q16.16 Fixed-Point Deterministic ECS
-    const SHIFT = 16;
-    const ONE = 1 << SHIFT;
-    const toFixed = (f) => Math.round(f * ONE) | 0;
-    const toFloat = (q) => q / ONE;
-    const mulFixed = (a, b) => Number((BigInt(a) * BigInt(b)) >> BigInt(SHIFT)) | 0;
-
-    class DeterministicWorld {
-      constructor() {
-        this.tick = 0;
-        this.paused = false;
-        this.inputLog = [];
-        this.snapshots = [];
-        this.state = { px: toFixed(0), py: toFixed(1), pz: toFixed(0), vx: 0, vz: 0 };
-      }
-      step(inputMask) {
-        this.inputLog[this.tick] = inputMask;
-        if (this.tick % 10 === 0) this.snapshots[this.tick] = { ...this.state };
-        const accel = toFixed(0.025);
-        const damping = toFixed(0.88);
-        if (inputMask & 1) this.state.vz -= accel;
-        if (inputMask & 2) this.state.vz += accel;
-        if (inputMask & 4) this.state.vx -= accel;
-        if (inputMask & 8) this.state.vx += accel;
-        this.state.vx = mulFixed(this.state.vx, damping);
-        this.state.vz = mulFixed(this.state.vz, damping);
-        this.state.px = (this.state.px + this.state.vx) | 0;
-        this.state.pz = (this.state.pz + this.state.vz) | 0;
-        this.tick++;
-      }
-      scrubTo(targetTick) {
-        const snapTick = Math.floor(targetTick / 10) * 10;
-        if (!this.snapshots[snapTick]) return;
-        this.state = { ...this.snapshots[snapTick] };
-        const accel = toFixed(0.025);
-        const damping = toFixed(0.88);
-        for (let t = snapTick; t < targetTick; t++) {
-          const mask = this.inputLog[t] || 0;
-          if (mask & 1) this.state.vz -= accel;
-          if (mask & 2) this.state.vz += accel;
-          if (mask & 4) this.state.vx -= accel;
-          if (mask & 8) this.state.vx += accel;
-          this.state.vx = mulFixed(this.state.vx, damping);
-          this.state.vz = mulFixed(this.state.vz, damping);
-          this.state.px = (this.state.px + this.state.vx) | 0;
-          this.state.pz = (this.state.pz + this.state.vz) | 0;
-        }
-      }
-    }
-
-    const sim = new DeterministicWorld();
+    // Q16.16 Fixed-Point Deterministic Replay Bridge
+    const sim = new DeterministicReplayBridge(10, 7200);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x070b14);
@@ -534,7 +486,8 @@
     };
 
     window.exportReplayJSON = () => {
-      const blob = new Blob([JSON.stringify({ engine: "SINGULARITY_Q16", ticks: sim.tick, inputs: sim.inputLog })], { type: "application/json" });
+      const bundle = sim.exportReplay("Singularity_Replay");
+      const blob = new Blob([JSON.stringify(bundle)], { type: "application/json" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = `replay_${sim.tick}f.singularity.json`;

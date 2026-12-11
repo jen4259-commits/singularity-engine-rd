@@ -1,4 +1,4 @@
-// SINGULARITY ENGINE R&D — 100k Crowd Flocking & Continuous SDF Voxel Carving
+// SINGULARITY ENGINE R&D — 100k Crowd Flocking, Hi-Z Culling & Continuous SDF Voxel Carving
 struct Agent {
     pos: vec4<f32>,
     vel: vec4<f32>,

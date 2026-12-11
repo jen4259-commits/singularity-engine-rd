@@ -1,4 +1,4 @@
-// SINGULARITY ENGINE R&D — Real-Time 2D/2.5D Radiance Cascades GI
+// SINGULARITY ENGINE R&D — Real-Time 2D/2.5D Radiance Cascades GI (Zero-Bake)
 struct CascadeUniforms {
     resolution: vec2<f32>,
     cascade_index: u32,
@@ -53,7 +53,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     var radiance = march_sdf_interval(probe_center, dir, params.interval_start, params.interval_end);
 
     if (radiance.a > 0.01 && params.cascade_index + 1u < params.total_cascades) {
-        let upper_uv = (probe_center / params.resolution);
+        let upper_uv = probe_center / params.resolution;
         let upper_rad = textureSampleLevel(upper_cascade, linear_sampler, upper_uv, 0.0);
         radiance = vec4<f32>(radiance.rgb + upper_rad.rgb * radiance.a, radiance.a * upper_rad.a);
     }

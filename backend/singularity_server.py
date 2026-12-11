@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from mlx_cognitive_actors import MLXCognitiveActorEngine
+from mlx_physics_surrogate import MLXNeuralPhysicsSurrogate
 
 try:
     import mlx.core as mx
@@ -93,26 +94,16 @@ def resolve_lookdev_assets(lookdev: str, lut_name: Optional[str], mtlx_name: Opt
     )
 
 
-class NeuralPhysicsSurrogate:
-    def __init__(self):
-        if HAS_MLX:
-            self.w1 = mx.random.normal((6, 32)) * 0.1
-            self.w2 = mx.random.normal((32, 3)) * 0.1
-
-    def predict_displacement(self, wind_vec: List[float], velocity_vec: List[float]) -> List[float]:
-        if not HAS_MLX:
-            return [wind_vec[0] * 0.05, -0.02, wind_vec[2] * 0.05]
-        x = mx.array([wind_vec + velocity_vec], dtype=mx.float16)
-        h = mx.maximum(x @ self.w1, 0.0)
-        out = mx.tanh(h @ self.w2) * 0.25
-        mx.eval(out)
-        res = out[0].tolist()
-        mx.metal.clear_cache()
-        return res
-
-
-physics_surrogate = NeuralPhysicsSurrogate()
+physics_surrogate = MLXNeuralPhysicsSurrogate()
 cognitive_engine = MLXCognitiveActorEngine()
+
+
+class PhysicsSurrogateRequest(BaseModel):
+    domain: str = "cloth"
+    wind_vec: List[float] = [1.2, 0.0, -0.4]
+    vel_vec: List[float] = [0.5, 0.0, 0.8]
+    stiffness: float = 0.65
+    steps: int = 8
 
 
 class DialogueRequest(BaseModel):
@@ -169,7 +160,14 @@ async def run_foia_watch_folder_swarm():
 
 @app.post("/api/actor/dialogue")
 async def generate_mlx_actor_dialogue(req: DialogueRequest):
-    disp = physics_surrogate.predict_displacement([1.2, 0.0, -0.4], [0.5, 0.0, 0.8])
+    sim_out = physics_surrogate.predict_batch(
+        domain="cloth",
+        wind_vec=[1.2, 0.0, -0.4],
+        vel_vec=[0.5, 0.0, 0.8],
+        stiffness=0.65,
+        steps=4,
+    )
+    disp = sim_out["final_displacement"]
     result = cognitive_engine.promote_and_act(
         agent_id=req.character,
         role="Field Investigator",
@@ -184,6 +182,17 @@ async def generate_mlx_actor_dialogue(req: DialogueRequest):
         "cloth_surrogate_offset": disp,
         "mlx_lm_active": result["mlx_lm_active"],
     }
+
+
+@app.post("/api/physics/surrogate")
+async def run_mlx_physics_surrogate(req: PhysicsSurrogateRequest):
+    return physics_surrogate.predict_batch(
+        domain=req.domain,
+        wind_vec=req.wind_vec,
+        vel_vec=req.vel_vec,
+        stiffness=req.stiffness,
+        steps=req.steps,
+    )
 
 
 def execute_cinema_pipeline(job_id: str, req: CinemaRenderRequest):
