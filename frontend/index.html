@@ -154,14 +154,34 @@
       <input type="range" id="splatSize" min="0.04" max="0.45" step="0.01" value="0.16" />
     </div>
 
-    <div class="lbl">3. Gizmo &amp; MLX Cognitive Actors</div>
+    <div class="lbl">3. Scene Prompt, Characters &amp; Dialogue</div>
+    <input id="scenePromptInput" type="text" placeholder="Describe scene (e.g. rainy noir alley, news desk, forest)..." value="Rainy noir crime alley with street lamps" style="background:#0f172a;color:#f8fafc;border:1px solid #334155;padding:7px 9px;border-radius:8px;font-size:11px;width:100%" />
+    <button class="btn-w" onclick="generatePromptScene()">Build Scene From Prompt <span>✦</span></button>
+    <div style="display:flex;gap:4px">
+      <select id="charPicker" style="flex:1">
+        <option value="host_karma">Char: Host Karma</option>
+        <option value="host_justice">Char: Justice</option>
+        <option value="detective_noir">Char: Noir Detective</option>
+        <option value="runner_crush">Char: CrUsH-3d Runner</option>
+      </select>
+      <button onclick="addCharacterToScene()">+ Put Char</button>
+    </div>
     <div style="display:flex;gap:4px">
       <button style="flex:1" onclick="gizmo.setMode('translate')">Move</button>
       <button style="flex:1" onclick="gizmo.setMode('rotate')">Rot</button>
       <button style="flex:1" onclick="gizmo.setMode('scale')">Scale</button>
     </div>
-    <button class="btn-w" onclick="triggerMLXDialogue()">Trigger MLX Actor Dialogue <span>&gt;</span></button>
-    <input id="showPrompt" type="text" placeholder="Episode dialogue or case hook..." value="Unsealed docket confirms 02:14 AM timeline shift" style="background:#0f172a;color:#f8fafc;border:1px solid #334155;padding:7px 9px;border-radius:8px;font-size:11px;width:100%" />
+    <input id="showPrompt" type="text" placeholder="Type character dialogue or scene line..." value="Unsealed docket confirms 02:14 AM timeline shift" style="background:#0f172a;color:#f8fafc;border:1px solid #334155;padding:7px 9px;border-radius:8px;font-size:11px;width:100%" />
+    <div style="display:flex;gap:4px">
+      <button style="flex:1" onclick="speakTypedDialogue()">Say Line + SFX</button>
+      <button style="flex:1" onclick="playSfxCue()">+ Add SFX</button>
+    </div>
+    <select id="sfxPicker">
+      <option value="siren">SFX: Police / Crime Siren</option>
+      <option value="impact">SFX: Bass / Boom Impact</option>
+      <option value="scan">SFX: Radar / Evidence Ping</option>
+      <option value="chime">SFX: Broadcast Cue Chime</option>
+    </select>
     <button class="btn-w" onclick="assembleShowrunnerEpisode()">Auto-Assemble Episode (OTIO + 9:16) <span>▶</span></button>
     <div class="lbl">4. MLX Physics Surrogate</div>
     <div style="display:flex;gap:4px;align-items:center">
@@ -186,7 +206,11 @@
   </div>
 
   <div id="assetShelf" class="asset-shelf">
-    <span style="font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#94a3b8;white-space:nowrap">Drag or Tap to Stage:</span>
+    <span style="font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#94a3b8;white-space:nowrap">10M Asset Pool:</span>
+    <input id="assetSearch" type="text" placeholder="Filter #1..#10M..." style="background:#0f172a;color:#f8fafc;border:1px solid #334155;padding:5px 8px;border-radius:7px;font-size:11px;width:120px" />
+    <button onclick="prevAssetPage()">&lt;</button>
+    <span id="assetPageInfo" style="font-size:10px;color:#38bdf8;white-space:nowrap">Page 1 / 10,000,000 Assets</span>
+    <button onclick="nextAssetPage()">&gt;</button>
     <div id="assetChips" style="display:flex;gap:6px;align-items:center"></div>
     <label class="asset-chip" style="border-style:dashed;border-color:#38bdf8;color:#7dd3fc">
       + Drop/Pick .GLB
@@ -239,6 +263,7 @@
     import { DeterministicReplayBridge, toFixed, toFloat } from "./js/deterministic_replay.js";
     import { loadSplatFile, createDemoSplatCloud } from "./js/splat_loader.js";
     import { buildArticulatedCharacter, BUILTIN_ASSET_LIBRARY, buildLibraryProp } from "./js/character_library.js";
+    import { buildSceneFromPrompt, buildUnlimitedAssetCatalog, instantiateCatalogAsset } from "./js/scene_builder.js";
 
     const API = `http://${window.location.hostname || "127.0.0.1"}:8000`;
     const WS_URL = `ws://${window.location.hostname || "127.0.0.1"}:8000/ws/codirector`;
@@ -345,6 +370,10 @@
     const hero = buildArticulatedCharacter("host_karma");
     scene.add(hero);
     const stagedActors = [hero];
+    const promptSceneGroup = new THREE.Group();
+    promptSceneGroup.name = "PromptSceneGroup";
+    scene.add(promptSceneGroup);
+    buildSceneFromPrompt(promptSceneGroup, "Rainy noir crime alley with street lamps", "noir");
 
     const CROWD_COUNT = 25000;
     const crowdMesh = new THREE.InstancedMesh(new THREE.ConeGeometry(0.18, 0.7, 5), new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.4 }), CROWD_COUNT);
@@ -669,18 +698,138 @@
       }
     }
 
-    const chipsContainer = document.getElementById("assetChips");
-    BUILTIN_ASSET_LIBRARY.forEach((item) => {
-      const chip = document.createElement("div");
-      chip.className = "asset-chip";
-      chip.draggable = true;
-      chip.textContent = item.name;
-      chip.onclick = () => spawnLibraryItemAt(item);
-      chip.addEventListener("dragstart", (e) => {
-        e.dataTransfer.setData("application/json", JSON.stringify(item));
+    window.generatePromptScene = () => {
+      const pEl = document.getElementById("scenePromptInput");
+      const text = (pEl && pEl.value.trim()) || "Broadcast newsroom & crime reconstruction stage";
+      const res = buildSceneFromPrompt(promptSceneGroup, text, currentLookdev);
+      document.getElementById("busLog").textContent = `Built scene "${res.setName}" (${res.propCount} set pieces) at $0.00.`;
+    };
+
+    window.addCharacterToScene = () => {
+      const arch = document.getElementById("charPicker").value || "host_justice";
+      const rig = buildArticulatedCharacter(arch);
+      const offsetIdx = stagedActors.length;
+      rig.position.set(((offsetIdx % 5) - 2) * 1.6, 0, -1.2 - (offsetIdx % 3) * 0.9);
+      scene.add(rig);
+      stagedActors.push(rig);
+      gizmo.visible = true;
+      gizmo.attach(rig);
+      document.getElementById("busLog").textContent = `Placed ${rig.name} (#${offsetIdx}) in scene.`;
+    };
+
+    let audioCtx = null;
+    window.playSfxCue = (kindOverride = null) => {
+      const kind = kindOverride || document.getElementById("sfxPicker").value || "siren";
+      try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        if (kind === "siren") {
+          osc.type = "sawtooth";
+          osc.frequency.setValueAtTime(520, now);
+          osc.frequency.linearRampToValueAtTime(840, now + 0.25);
+          osc.frequency.linearRampToValueAtTime(490, now + 0.5);
+          gain.gain.setValueAtTime(0.08, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+          osc.connect(gain).connect(audioCtx.destination);
+          osc.start(now); osc.stop(now + 0.54);
+        } else if (kind === "impact") {
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(140, now);
+          osc.frequency.exponentialRampToValueAtTime(36, now + 0.35);
+          gain.gain.setValueAtTime(0.22, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+          osc.connect(gain).connect(audioCtx.destination);
+          osc.start(now); osc.stop(now + 0.4);
+        } else if (kind === "scan") {
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(760, now);
+          osc.frequency.setValueAtTime(1120, now + 0.08);
+          gain.gain.setValueAtTime(0.09, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+          osc.connect(gain).connect(audioCtx.destination);
+          osc.start(now); osc.stop(now + 0.22);
+        } else {
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(660, now);
+          osc.frequency.setValueAtTime(880, now + 0.12);
+          gain.gain.setValueAtTime(0.09, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+          osc.connect(gain).connect(audioCtx.destination);
+          osc.start(now); osc.stop(now + 0.34);
+        }
+      } catch {}
+      document.getElementById("busLog").textContent = `Played SFX cue: ${kind.toUpperCase()}`;
+    };
+
+    window.speakTypedDialogue = () => {
+      const lineEl = document.getElementById("showPrompt");
+      const line = (lineEl && lineEl.value.trim()) || "Live from the scene.";
+      const charName = document.getElementById("charPicker").selectedOptions[0]?.textContent.replace("Char: ", "") || "Karma";
+      document.getElementById("chyron").style.display = "block";
+      document.getElementById("chyronTitle").textContent = `${charName.toUpperCase()}: "${line}"`;
+      if ("speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(line);
+          utter.rate = 1.02;
+          window.speechSynthesis.speak(utter);
+        } catch {}
+      }
+      window.playSfxCue();
+      document.getElementById("busLog").textContent = `Spoke dialogue for ${charName} + SFX.`;
+    };
+
+    window.triggerMLXDialogue = window.speakTypedDialogue;
+
+    let catalogPage = 0;
+    let catalogFilter = "";
+
+    function renderCatalogShelf() {
+      const data = buildUnlimitedAssetCatalog(catalogPage, 16, catalogFilter);
+      document.getElementById("assetPageInfo").textContent =
+        `Page ${catalogPage + 1} • ${data.totalCatalogCount.toLocaleString()} Assets`;
+      chipsContainer.innerHTML = "";
+      BUILTIN_ASSET_LIBRARY.forEach((item) => {
+        const chip = document.createElement("div");
+        chip.className = "asset-chip";
+        chip.draggable = true;
+        chip.textContent = `★ ${item.name}`;
+        chip.onclick = () => spawnLibraryItemAt(item);
+        chip.addEventListener("dragstart", (e) => {
+          e.dataTransfer.setData("application/json", JSON.stringify(item));
+        });
+        chipsContainer.appendChild(chip);
       });
-      chipsContainer.appendChild(chip);
+      data.items.forEach((item) => {
+        const chip = document.createElement("div");
+        chip.className = "asset-chip";
+        chip.draggable = true;
+        chip.textContent = item.name;
+        chip.onclick = () => {
+          const obj = instantiateCatalogAsset(item, { x: (Math.random() - 0.5) * 6, y: 0, z: (Math.random() - 0.5) * 6 });
+          scene.add(obj);
+          if (obj.userData && typeof obj.userData.animate === "function") stagedActors.push(obj);
+          gizmo.visible = true;
+          gizmo.attach(obj);
+          document.getElementById("busLog").textContent = `Staged ${item.name} from 10M pool.`;
+        };
+        chip.addEventListener("dragstart", (e) => {
+          e.dataTransfer.setData("application/json", JSON.stringify(item));
+        });
+        chipsContainer.appendChild(chip);
+      });
+    }
+
+    window.nextAssetPage = () => { catalogPage++; renderCatalogShelf(); };
+    window.prevAssetPage = () => { catalogPage = Math.max(0, catalogPage - 1); renderCatalogShelf(); };
+    document.getElementById("assetSearch").addEventListener("input", (e) => {
+      catalogPage = 0;
+      catalogFilter = e.target.value;
+      renderCatalogShelf();
     });
+    renderCatalogShelf();
 
     const viewportEl = document.getElementById("viewport");
     viewportEl.addEventListener("dragover", (e) => e.preventDefault());
@@ -696,7 +845,17 @@
       const raw = e.dataTransfer.getData("application/json");
       if (raw) {
         try {
-          spawnLibraryItemAt(JSON.parse(raw), hitPt);
+          const parsed = JSON.parse(raw);
+          if (parsed.id && String(parsed.id).includes("_") && !BUILTIN_ASSET_LIBRARY.some((b) => b.id === parsed.id)) {
+            const obj = instantiateCatalogAsset(parsed, hitPt || { x: 0, y: 0, z: 0 });
+            scene.add(obj);
+            if (obj.userData && typeof obj.userData.animate === "function") stagedActors.push(obj);
+            gizmo.visible = true;
+            gizmo.attach(obj);
+            document.getElementById("busLog").textContent = `Dropped ${parsed.name} into scene.`;
+          } else {
+            spawnLibraryItemAt(parsed, hitPt);
+          }
           return;
         } catch {}
       }
