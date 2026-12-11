@@ -1,0 +1,9 @@
+{
+  "name": "OMEGA / SINGULARITY STUDIO OS",
+  "short_name": "SingularityOS",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#05070b",
+  "theme_color": "#05070b",
+  "orientation": "landscape"
+}
